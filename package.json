@@ -1,0 +1,47 @@
+{
+  "name": "raven",
+  "version": "1.0.0",
+  "description": "Self-hosted, agent-first email: welcome sequences, newsletters, broadcasts and event triggers on Resend, driven by REST and MCP.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/roybs2/raven.git"
+  },
+  "homepage": "https://github.com/roybs2/raven#readme",
+  "bugs": {
+    "url": "https://github.com/roybs2/raven/issues"
+  },
+  "keywords": [
+    "email",
+    "mcp",
+    "resend",
+    "newsletter",
+    "email-sequences",
+    "self-hosted",
+    "ai-agents",
+    "lifecycle-email"
+  ],
+  "scripts": {
+    "start": "node src/server.ts",
+    "dev": "RAVEN_SEND_MODE=log node --watch src/server.ts",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc",
+    "cli": "node src/cli.ts"
+  },
+  "type": "module",
+  "dependencies": {
+    "@hono/node-server": "^2.1.11",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "hono": "^5.0.2",
+    "marked": "^18.4.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "typescript": "^7.0.2"
+  },
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  }
+}

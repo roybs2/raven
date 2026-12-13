@@ -1,0 +1,45 @@
+# AGENTS.md
+
+Guide for coding agents. Two jobs: operating Raven for a user, and changing its code.
+
+## A. Installing and operating Raven for a user
+
+Raven is a self-hosted email service (sequences, broadcasts, event triggers) that sends through Resend.
+Full docs are in `README.md`.
+
+1. **Install** (Docker): `cp .env.example .env`, set `RAVEN_ADMIN_PASSWORD` in `.env`, then
+   `docker compose up -d --build`. Check `curl http://localhost:8787/health`. It starts in log mode
+   (`RAVEN_SEND_MODE=log`): nothing is really sent, so it is safe to experiment.
+2. **Create an API key** inside the container:
+   `docker compose exec raven node src/cli.ts create_api_key '{"name":"agent","can_send":false}'`.
+   The key (`rvn_...`) is printed once. Give agents a key without `can_send`.
+3. **Use it** over MCP (`POST /mcp`, `Authorization: Bearer <key>`) or REST (`POST /api/<operation>`).
+   `GET /api` lists every operation with its JSON schema; `node src/cli.ts ops` lists them in a shell.
+4. **Set up a company**: `save_project`, then `connect_email` (needs an all-companies key with send
+   rights), `add_domain`, tell the user which DNS records to add, `verify_domain`. `email_status` returns
+   `next_steps`; follow them.
+5. **Build a flow**: `create_email`, `create_campaign`, `create_trigger`, `preview_campaign`, `send_test`.
+
+Rules for operating:
+
+- Never go live on your own. Switching to `RAVEN_SEND_MODE=resend`, activating a campaign and deleting
+  a company are the user's decisions. Draft, preview, test, then ask.
+- Never print, log or commit secrets: Resend keys, `rvn_` keys, `RAVEN_SECRET`, the admin password.
+- Never change `RAVEN_SECRET` on a running install; it breaks unsubscribe links and saved Resend keys.
+- Raven is for people who signed up. Do not use it for cold email.
+- Use `preview_campaign` and `preview_email` before activating; use `list_messages` with
+  `status: "held"` to find emails waiting on missing variables.
+
+## B. Working on the code
+
+- Node 24+, TypeScript run directly (`node src/server.ts`), no build step. `npm ci`, `npm run typecheck`,
+  `npm test`, `npm run dev` (log mode with watch).
+- Layout: `src/ops.ts` (every operation, defined once: REST, MCP and CLI all use it), `src/core.ts`
+  (business logic, worker), `src/connect.ts` and `src/resend.ts` (company email connection),
+  `src/transport.ts` (sending), `src/rules.ts` (sequence conditions and windows), `src/server.ts` (HTTP),
+  `src/mcp.ts`, `src/db.ts` (SQLite via `node:sqlite`), `public/` (dashboard, plain JS), `test/`.
+- Add a capability as an operation in `src/ops.ts` with a zod input, then use it from the dashboard.
+  Keep the operations table in the README in step.
+- Tests must never reach the network: swap the transport with `setTransport`.
+- Keep docs, examples and fixtures generic (acme, example.com). No real customer or personal data.
+- Do not commit `.env` files, databases or anything under `data/`.

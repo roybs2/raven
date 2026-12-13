@@ -1,0 +1,33 @@
+# Default: Raven alone on http://127.0.0.1:8787 (docker compose up -d --build).
+# Optional automatic HTTPS: set RAVEN_DOMAIN in .env, point its DNS at this host,
+# set RAVEN_BASE_URL=https://<that domain>, then: docker compose --profile https up -d --build
+services:
+  raven:
+    build: .
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - raven-data:/data
+
+  caddy:
+    profiles: ["https"]
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - raven
+    # RAVEN_DOMAIN is only read when this profile is enabled.
+    command: caddy reverse-proxy --from ${RAVEN_DOMAIN:-localhost} --to raven:8787
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  raven-data:
+  caddy-data:
+  caddy-config:

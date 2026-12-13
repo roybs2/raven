@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t raven:ci .
+      - name: Container starts and answers /health
+        run: |
+          docker run -d --name raven-ci -p 8787:8787 -e RAVEN_ADMIN_PASSWORD=ci raven:ci
+          for i in $(seq 1 20); do curl -fsS http://localhost:8787/health && exit 0; sleep 1; done
+          docker logs raven-ci
+          exit 1

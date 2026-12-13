@@ -1,0 +1,17 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+data
+*.db
+*.db-*
+node_modules
+assets
+docs
+test
+*.md
+!README.md
+Dockerfile
+docker-compose.yml
+.dockerignore
