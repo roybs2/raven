@@ -32,6 +32,19 @@ export function webhookSecretFor(slug: string): { projectId: number; secret: str
   return p && secret ? { projectId: p.id, secret } : null;
 }
 
+/**
+ * Can this domain send? Resend says partially_verified / partially_failed when something besides sending is missing
+ * (the tracking or receiving record), or when one of two fallback SPF CNAMEs is, so look at the sending records.
+ */
+export function domainReady(d: { status: string; records?: resend.DnsRecord[] }): boolean {
+  if (d.status === 'verified') return true;
+  if (!d.status.startsWith('partially_')) return false;
+  const ok = (r: resend.DnsRecord) => r.status === 'verified';
+  const dkim = (d.records ?? []).filter((r) => r.record === 'DKIM');
+  const spf = (d.records ?? []).filter((r) => r.record === 'SPF');
+  return dkim.length > 0 && dkim.every(ok) && spf.length > 0 && (spf.every((r) => r.type === 'CNAME') ? spf.some(ok) : spf.every(ok));
+}
+
 /** Best effort: the key may already be revoked, and that must not block disconnecting or deleting. */
 async function dropWebhook(p: Row): Promise<string | null> {
   const key = p.resend_key && unseal(p.resend_key);
@@ -85,8 +98,8 @@ export async function emailStatus(actor: Actor, input: { project: string }) {
   let access: 'full' | 'sending_only' | 'none' | 'error' = unreadable ? 'error' : 'none';
   let error: string | null = null;
   if (unreadable) steps.push('The saved Resend key cannot be read (did RAVEN_SECRET change?). Nothing is sent until you connect the email again.');
-  let domains: { domain: string; senders: string[]; status: string; open_tracking?: boolean; click_tracking?: boolean; records: resend.DnsRecord[] }[] =
-    names.map((domain) => ({ domain, senders: senders.filter((s) => domainOf(s) === domain), status: 'unknown', records: [] }));
+  let domains: { domain: string; senders: string[]; status: string; ready: boolean; open_tracking?: boolean; click_tracking?: boolean; records: resend.DnsRecord[] }[] =
+    names.map((domain) => ({ domain, senders: senders.filter((s) => domainOf(s) === domain), status: 'unknown', ready: false, records: [] }));
 
   if (key) {
     try {
@@ -96,7 +109,7 @@ export async function emailStatus(actor: Actor, input: { project: string }) {
         const found = known.find((x) => x.name.toLowerCase() === d.domain);
         if (!found) return { ...d, status: 'not_added' };
         const full = await resend.getDomain(key, found.id);
-        return { ...d, status: full.status, open_tracking: full.open_tracking, click_tracking: full.click_tracking, records: full.records ?? [] };
+        return { ...d, status: full.status, ready: domainReady(full), open_tracking: full.open_tracking, click_tracking: full.click_tracking, records: full.records ?? [] };
       }));
     } catch (e: any) {
       if (resend.isSendingOnly(e)) access = 'sending_only';
@@ -110,7 +123,10 @@ export async function emailStatus(actor: Actor, input: { project: string }) {
   if (access === 'sending_only') steps.push('This key can only send. Check your domains in Resend, or connect a full access key to manage them here.');
   for (const d of domains) {
     if (d.status === 'not_added') steps.push(`Add the domain ${d.domain} (add_domain).`);
-    else if (!['verified', 'unknown'].includes(d.status)) steps.push(`Add the DNS records for ${d.domain} at your DNS provider, then check them (verify_domain).`);
+    else if (d.ready) {
+      const missing = d.records.filter((r) => r.status !== 'verified').map((r) => `${r.record} ${r.type} ${r.name}`);
+      if (missing.length) steps.push(`Optional: ${d.domain} can send, but these DNS records are not in place yet: ${missing.join(', ')}.${missing.some((m) => m.startsWith('Tracking')) ? ' Without the Tracking record, opens and clicks may not be counted.' : ''}`);
+    } else if (!['verified', 'unknown'].includes(d.status)) steps.push(`Add the DNS records for ${d.domain} at your DNS provider, then check them (verify_domain).`);
   }
   if (source !== 'none' && !webhook) {
     steps.push(resend.canReceiveWebhooks()
@@ -120,7 +136,7 @@ export async function emailStatus(actor: Actor, input: { project: string }) {
   if (config.sendMode !== 'resend') steps.push('Raven is in log mode, so nothing is really sent. Set RAVEN_SEND_MODE=resend and restart.');
   return {
     project: p.slug, send_mode: config.sendMode, key_source: source, key_access: access,
-    can_send: config.sendMode === 'resend' && (access === 'sending_only' || (access === 'full' && domains.every((d) => d.status === 'verified'))),
+    can_send: config.sendMode === 'resend' && (access === 'sending_only' || (access === 'full' && domains.every((d) => d.ready))),
     webhook: { on: webhook, url: webhookUrl(p) }, domains, next_steps: steps,
   };
 }

@@ -685,19 +685,20 @@ function emailView(p, st, warnings, draw) {
 
   const domainCards = st.domains.map((d) => {
     const ok = d.status === 'verified';
+    const canSend = d.ready && !ok;
     return h('div', { class: 'domain' },
       h('div', { class: 'row' }, h('b', {}, d.domain), pill(d.status), h('span', { class: 'small muted grow' }, `for ${d.senders.join(', ')}`),
         d.status === 'not_added' ? h('button', { class: 'primary small', onclick: run('add_domain', { domain: d.domain }) }, 'Add domain') : null,
         hasKey && d.status !== 'not_added' && !ok ? h('button', { class: 'small', onclick: run('verify_domain', { domain: d.domain }) }, 'Check DNS now') : null),
       d.records.length ? h('div', {},
-        h('p', { class: 'small muted' }, ok ? 'DNS records (all in place):' : 'Add these records at the company that hosts your DNS (where you bought the domain). It can take minutes to hours to be seen.'),
+        h('p', { class: 'small muted' }, ok ? 'DNS records (all in place):' : canSend ? 'This domain can send. The record below that is not verified is optional; add it to finish the setup.' : 'Add these records at the company that hosts your DNS (where you bought the domain). It can take minutes to hours to be seen.'),
         h('div', { class: 'scroll' }, h('table', { class: 'dns' }, h('tr', {}, ['Type', 'Name', 'Value', 'Priority', 'Status'].map((x) => h('th', {}, x))),
           d.records.map((r) => h('tr', {}, h('td', {}, r.type),
             h('td', {}, h('div', { class: 'cell' }, h('code', {}, r.name), copyBtn(r.name))),
             h('td', {}, h('div', { class: 'cell' }, h('code', {}, r.value), copyBtn(r.value))),
             h('td', {}, r.priority ?? ''), h('td', {}, pill(r.status))))))) : null);
   });
-  const domainsDone = st.domains.length > 0 && st.domains.every((d) => d.status === 'verified');
+  const domainsDone = st.domains.length > 0 && st.domains.every((d) => d.ready);
   const domStep = stepCard(2, domainsDone, 'Sending domains',
     !hasKey ? h('p', { class: 'small muted' }, 'Connect a key first.') : null,
     h('p', { class: 'small muted' }, 'Email only reaches inboxes when the domain of each from address is verified with DNS records. The domains come from this company\'s from addresses.'),
