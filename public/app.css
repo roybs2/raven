@@ -96,3 +96,18 @@ dialog { width: min(480px, 92vw); min-width: 0; }
 @media (max-width: 600px) { main { padding: 16px 12px; } }
 main { min-width: 0; }
 .row > .grow { min-width: 160px; }
+.pill.prospect, .pill.new, .pill.not_interested, .pill.error { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 40%, transparent); }
+.pill.subscriber, .pill.interested, .pill.connected { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 40%, transparent); }
+.pill.blocked, .pill.error { color: var(--bad); border-color: color-mix(in srgb, var(--bad) 40%, transparent); }
+.box { border: 1px solid var(--line); border-radius: 8px; padding: 12px; margin-top: 10px; }
+.chk { display: grid; grid-template-columns: 20px 130px 1fr; gap: 8px; padding: 4px 0; }
+.grid { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 4px 12px; margin: 10px 0; }
+.grid.h { grid-template-columns: 1fr 1fr; }
+label.c { display: flex; gap: 10px; align-items: flex-start; margin: 8px 0; }
+input[type=checkbox] { width: 18px; height: 18px; flex: none; margin: 1px 0; padding: 0; }
+@media (max-width: 600px) {
+  .grid, .grid.h { grid-template-columns: 1fr 1fr; } .grid > label:first-child { grid-column: 1 / -1; }
+  .chk { grid-template-columns: 20px 1fr; } .chk > span:last-child { grid-column: 2; }
+  button, input:not([type=checkbox]), select { min-height: 40px; }
+  main table { display: block; overflow-x: auto; }
+}

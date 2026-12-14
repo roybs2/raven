@@ -4,7 +4,7 @@ import { config } from './config.ts';
 export const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 export const randomToken = (bytes = 24) => randomBytes(bytes).toString('base64url');
 
-const sign = (s: string) => createHmac('sha256', config.secret).update(s).digest('base64url').slice(0, 32);
+export const sign = (s: string) => createHmac('sha256', config.secret).update(s).digest('base64url').slice(0, 32);
 
 export function safeEqual(a: string, b: string): boolean {
   const x = Buffer.from(a);

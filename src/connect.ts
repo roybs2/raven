@@ -3,7 +3,8 @@ import { join } from 'node:path';
 import { config } from './config.ts';
 import { q, tx, type Row } from './db.ts';
 import { seal, unseal } from './crypto.ts';
-import { audit, RavenError, resolveProject, sendersOf, type Actor } from './core.ts';
+import { audit, defaultMailbox, RavenError, resendSendersOf, resolveProject, type Actor } from './core.ts';
+import { mailboxView } from './mailboxes.ts';
 import * as resend from './resend.ts';
 
 /**
@@ -90,7 +91,10 @@ export async function disconnectEmail(actor: Actor, input: { project: string }) 
 
 export async function emailStatus(actor: Actor, input: { project: string }) {
   const p = resolveProject(actor, input.project);
-  const senders = sendersOf(p).map((s) => s.from_email);
+  // Only Resend senders have domains to verify; a mailbox is checked by connecting it.
+  const senders = resendSendersOf(p).map((s) => s.from_email);
+  const dm = defaultMailbox(p);
+  const mailboxes = q.all('SELECT * FROM mailboxes WHERE project_id = ? ORDER BY id', p.id).map((m) => mailboxView(m, p));
   const names = [...new Set(senders.map(domainOf))];
   const unreadable = !!p.resend_key && unseal(p.resend_key) === null;
   const { key, source } = unreadable ? { key: '', source: 'company' as const } : keyOf(p);
@@ -118,7 +122,7 @@ export async function emailStatus(actor: Actor, input: { project: string }) {
   }
 
   const webhook = p.resend_key ? !!p.webhook_secret : !!config.resendWebhookSecret;
-  if (source === 'none') steps.push('Connect a Resend API key (connect_email).');
+  if (source === 'none' && !dm) steps.push('Connect a Resend API key (connect_email), or connect a mailbox in the dashboard.');
   if (error) steps.push(`Resend answered with an error: ${error}`);
   if (access === 'sending_only') steps.push('This key can only send. Check your domains in Resend, or connect a full access key to manage them here.');
   for (const d of domains) {
@@ -128,15 +132,22 @@ export async function emailStatus(actor: Actor, input: { project: string }) {
       if (missing.length) steps.push(`Optional: ${d.domain} can send, but these DNS records are not in place yet: ${missing.join(', ')}.${missing.some((m) => m.startsWith('Tracking')) ? ' Without the Tracking record, opens and clicks may not be counted.' : ''}`);
     } else if (!['verified', 'unknown'].includes(d.status)) steps.push(`Add the DNS records for ${d.domain} at your DNS provider, then check them (verify_domain).`);
   }
-  if (source !== 'none' && !webhook) {
+  if (source !== 'none' && !webhook && !dm) {
     steps.push(resend.canReceiveWebhooks()
       ? `Delivery stats are off: add a webhook in Resend for ${webhookUrl(p)} and save its signing secret.`
       : 'Delivery stats are off: Resend needs a public https address. Set RAVEN_DOMAIN or RAVEN_BASE_URL, then connect again.');
   }
-  if (config.sendMode !== 'resend') steps.push('Raven is in log mode, so nothing is really sent. Set RAVEN_SEND_MODE=resend and restart.');
+  if (dm) {
+    if (dm.status !== 'ok') steps.push(`The mailbox ${dm.email} is not working${dm.last_error ? ` (${dm.last_error})` : ''}. Nothing is sent from it until it is connected or tested again in the dashboard.`);
+    else if (!dm.imap_host) steps.push(`The mailbox ${dm.email} has no IMAP, so Raven cannot see bounces or replies and sent emails are never marked delivered.`);
+  }
+  if (!config.live) steps.push('Raven is in log mode, so nothing is really sent. Set RAVEN_SEND_MODE=live and restart.');
+  const resendReady = source !== 'none' && (access === 'sending_only' || (access === 'full' && domains.every((d) => d.ready)));
   return {
     project: p.slug, send_mode: config.sendMode, key_source: source, key_access: access,
-    can_send: config.sendMode === 'resend' && (access === 'sending_only' || (access === 'full' && domains.every((d) => d.ready))),
+    default_connection: dm ? 'smtp' as const : 'resend' as const,
+    can_send: config.live && (dm ? dm.status === 'ok' : resendReady),
+    mailboxes,
     webhook: { on: webhook, url: webhookUrl(p) }, domains, next_steps: steps,
   };
 }
@@ -145,7 +156,8 @@ export async function emailStatus(actor: Actor, input: { project: string }) {
 function domainInput(actor: Actor, input: { project: string; domain?: string }) {
   requireAdmin(actor);
   const p = resolveProject(actor, input.project);
-  const names = sendersOf(p).map((s) => domainOf(s.from_email));
+  const names = resendSendersOf(p).map((s) => domainOf(s.from_email));
+  if (!names.length) fail('this company sends by SMTP, so it has no Resend domain to set up');
   const domain = (input.domain ?? names[0]!).trim().toLowerCase();
   if (!names.includes(domain)) fail(`no sender of "${p.slug}" uses ${domain} (has: ${[...new Set(names)].join(', ')}); add the sender first`);
   const { key } = keyOf(p);
@@ -187,7 +199,7 @@ export async function deleteProject(actor: Actor, input: { project: string; conf
   const files = q.all('SELECT id FROM files WHERE project_id = ?', p.id);
   tx(() => {
     // Children before parents. Steps, enrollments, webhook events and API keys go by ON DELETE CASCADE.
-    for (const t of ['messages', 'events', 'triggers', 'campaigns', 'contacts', 'emails', 'files']) q.run(`DELETE FROM ${t} WHERE project_id = ?`, p.id);
+    for (const t of ['replies', 'messages', 'events', 'triggers', 'campaigns', 'contacts', 'emails', 'files', 'mailboxes', 'suppressed']) q.run(`DELETE FROM ${t} WHERE project_id = ?`, p.id);
     q.run('DELETE FROM projects WHERE id = ?', p.id);
   });
   for (const f of files) rmSync(join(config.filesDir, String(f.id)), { force: true });
