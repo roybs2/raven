@@ -40,6 +40,7 @@ Built so an AI agent can set it all up, and a person stays in charge of switchin
   - [UTM tags](#utm-tags)
   - [Subscribers and prospects](#subscribers-and-prospects)
   - [Cold email](#cold-email)
+  - [A different email for each company](#a-different-email-for-each-company)
   - [Replies](#replies)
 - [API reference](#api-reference)
 - [Environment variables](#environment-variables)
@@ -78,6 +79,7 @@ server for agents, the CLI and the dashboard, so an agent and a person always se
 | Delivery stats | Delivered, opened, clicked, bounced, complained: from the Resend webhook, or over SMTP from Raven's own tracking and the mailbox's inbox |
 | Tracking and UTM tags | Open and click counting for SMTP mail; `utm_` tags on links for Resend and SMTP |
 | Prospects and cold sequences | Import people who did not sign up and write to them in a slow, capped cold sequence that stops when they reply |
+| Personal cold email | An agent can write a completely different email for each prospect in one campaign: see [how](#a-different-email-for-each-company) |
 | Replies | Replies and bounces read from a mailbox over IMAP; a reply stops a cold sequence |
 | Unsubscribe | Link and `List-Unsubscribe` headers on every email; permanent bounces and complaints stop mail to that contact |
 | Files | Upload once; attach to emails or link to them |
@@ -196,6 +198,9 @@ A company sends through **Resend** or through one of its **SMTP mailboxes**; not
 Resend key (its own or the server's) keeps using Resend by default. A company with no Resend key at all uses its first mailbox as its
 default connection. A person can change the default in the dashboard, and a campaign can pick a mailbox as its sender.
 Cold email only ever goes through a mailbox: Resend forbids it, so Raven never uses Resend for it (see [Cold email](#cold-email)).
+
+On the company page, **Connections** are the ways a company can send (Resend, and each mailbox). **Sending domains** and their DNS records are only for addresses that send
+through Resend. A mailbox does not need an entry there: its domain's SPF, DKIM and DMARC records come from your mail provider, and the mailbox test checks them.
 
 Resend has a free tier and paid plans; see [Resend's pricing page](https://resend.com/pricing) for current limits and prices.
 Check your mailbox provider's own sending limits too. Raven's own daily cap (`RAVEN_DAILY_CAP`, default 80 per rolling 24 hours) is a safety net you should match to your plan: set it in `.env` (`0` = no limit) and run `docker compose up -d`. Each company can also have its own **Daily limit** on its page in the dashboard. Cold email has its own, separate limit per mailbox (see [Cold email](#cold-email)).
@@ -421,6 +426,18 @@ Use {{first_name | there}} in the greeting. Create them as a sequence, add a tri
 enrolls people, preview the sequence for a sample contact, and send me a test of the first email.
 Do NOT activate it: tell me what you built and wait for my approval.
 ```
+</details>
+
+<details>
+<summary><b>Write personal cold emails</b></summary>
+
+```text
+In Raven, company acme: prepare a cold campaign for kitchen studios. Find 5 companies that fit, with a public business
+address, and read each one's website. For each, write a short email about something specific you saw there, plus one
+follow-up. Make the campaign emails {{email_1}} and {{email_2}} in text format with the subject {{subject_1}}.
+Show me all the texts first. Do NOT import, enroll or activate anything until I approve.
+```
+See [A different email for each company](#a-different-email-for-each-company). Connect the cold mailbox in the dashboard first.
 </details>
 
 <details>
@@ -763,6 +780,41 @@ A reply whose first line is `unsubscribe`, `stop` or `remove me` (with or withou
 
 Tracking and UTM tags apply to cold sequences like any other campaign. Open and click tracking is on for new ones, but it can make cold email more likely to land in spam, so consider switching it off for cold sequences.
 
+### A different email for each company
+
+A cold campaign does not have to send everyone the same text. The campaign's emails can be an empty frame, and an agent writes the whole email for each person into that person's `vars`.
+There is no spreadsheet to keep: the agent does it all with operations.
+
+```json
+// 1. create_email, once per step. "text" keeps paragraphs and links exactly as written
+{"project":"acme","name":"Cold 1","format":"text","subject":"{{subject_1}}","body":"{{email_1}}"}
+{"project":"acme","name":"Cold 2","format":"text","subject":"{{subject_1}}","body":"{{email_2}}"}
+// 2. create_campaign: a draft; the second email goes out 4 days later, in the same thread
+{"project":"acme","name":"Kitchen studios","kind":"sequence","channel":"cold","sender":"mailbox-1",
+ "steps":[{"email_id":1},{"email_id":2,"delay_minutes":5760}]}
+// 3. import_prospects: each person gets their own emails
+{"project":"acme","source":"company websites 2026-12","rows":[
+ {"email":"dana@studio-one.example.com","name":"Dana","vars":{"timezone":"America/New_York",
+  "subject_1":"The walnut island on your homepage",
+  "email_1":"Hi Dana,\n\nI liked the walnut island you show first. Do you quote custom work like that by hand?",
+  "email_2":"Hi Dana, did you get a chance to look at this?"}},
+ {"email":"lee@studio-two.example.com","name":"Lee","vars":{"timezone":"America/Chicago",
+  "subject_1":"Your second showroom",
+  "email_1":"Hi Lee,\n\nCongratulations on the new showroom. How do the two teams share customer notes?",
+  "email_2":"Hi Lee, is this something you are looking at this year?"}}]}
+// 4. preview_email: read what one person will get
+{"email_id":1,"contact_email":"dana@studio-one.example.com"}
+// 5. enroll, after the texts are saved and a person has read them
+{"campaign_id":1,"emails":["dana@studio-one.example.com","lee@studio-two.example.com"]}
+```
+
+- **Nothing goes out half empty.** If a person has no `email_1`, their email is `held`. Save the text (`save_contact`) and it goes out.
+- **Change a text later** with `save_contact` or by importing the person again: `vars` are merged, and emails not yet prepared use the new text.
+- **Raven adds** the footer and the unsubscribe link, so leave them out of the text. Pacing, time zones and stopping on reply work as in any cold sequence.
+- **Enrolling is the moment of approval once a campaign is active.** Activating needs send rights, but any key for the company can `enroll` into a campaign that is already active, and those emails are then sent.
+  An agent should show a person the texts first, and enroll after they agree.
+- Use `"format":"text"` for this. In `markdown`, a link that contains `&` does not survive inside a variable, and `html` ignores line breaks.
+
 ### Replies
 
 Replies, out-of-office notes and bounces to anything sent from a mailbox with IMAP are read every two minutes (live mode only). **Replies** in the dashboard lists them, with a count of new ones in the menu.
@@ -1020,6 +1072,13 @@ Microsoft 365 is not supported yet, and providers with their own API (Amazon SES
 <summary><b>Can I send cold email?</b></summary>
 
 Yes, through an SMTP mailbox set up for it, never through Resend (Resend forbids cold email). It is slow and capped, and you are responsible for following the law in each recipient's country. See [Cold email](#cold-email).
+</details>
+
+<details>
+<summary><b>Can I use Resend and a mailbox together?</b></summary>
+
+Yes. One company can send its normal email through Resend and its cold email through a mailbox. Each campaign picks its sender, and an email never switches from one to the other.
+Use a separate domain for the cold mailbox: mail providers judge a domain by everything it sends, whichever way it is sent, so spam reports on cold email can also push your receipts and welcome emails into spam.
 </details>
 
 <details>

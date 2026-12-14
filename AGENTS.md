@@ -32,6 +32,9 @@ Rules for operating:
   a mailbox password: they enter it in the dashboard, and the operations that take it (`connect_mailbox`,
   `test_mailbox`, `remove_mailbox`, `set_default_connection`) are refused for API keys. Never put prospects in
   a normal campaign; the user is responsible for the law in each recipient's country.
+- For a different cold email per person, make the campaign's emails a frame (`"format":"text"`, subject `{{subject_1}}`, body `{{email_1}}`)
+  and write each person's full text into their `vars` with `import_prospects`. Show the user the texts before you `enroll`: enrolling into
+  an active campaign sends them without another approval. Details: "A different email for each company" in `README.md`.
 - Use `preview_campaign` and `preview_email` before activating; use `list_messages` with
   `status: "held"` to find emails waiting on missing variables.
 
