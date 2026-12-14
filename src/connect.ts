@@ -131,7 +131,7 @@ export async function emailStatus(actor: Actor, input: { project: string }) {
   if (source !== 'none' && !webhook) {
     steps.push(resend.canReceiveWebhooks()
       ? `Delivery stats are off: add a webhook in Resend for ${webhookUrl(p)} and save its signing secret.`
-      : 'Delivery stats are off: Resend needs a public https address. Set RAVEN_BASE_URL, then connect again.');
+      : 'Delivery stats are off: Resend needs a public https address. Set RAVEN_DOMAIN or RAVEN_BASE_URL, then connect again.');
   }
   if (config.sendMode !== 'resend') steps.push('Raven is in log mode, so nothing is really sent. Set RAVEN_SEND_MODE=resend and restart.');
   return {

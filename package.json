@@ -1,7 +1,7 @@
 {
   "name": "raven",
   "version": "1.0.0",
-  "description": "Self-hosted, agent-first email: welcome sequences, newsletters, broadcasts and event triggers on Resend, driven by REST and MCP.",
+  "description": "Agent-first email campaigns, self-hosted: welcome sequences, newsletters, broadcasts and event triggers on Resend, driven by REST and MCP.",
   "license": "MIT",
   "repository": {
     "type": "git",

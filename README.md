@@ -2,7 +2,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
-  <img alt="Raven: Agent-first email" src="assets/banner-light.svg" width="100%">
+  <img alt="Raven: Agent-first email campaigns. Self-hosted." src="assets/banner-light.svg" width="100%">
 </picture>
 
 **Self-hosted email for welcome sequences, newsletters, broadcasts and event triggers.**
@@ -150,13 +150,13 @@ below can also be done by an agent; see [Let your agent use it](#let-your-agent-
    and in `.env` set:
    ```bash
    RAVEN_DOMAIN=raven.example.com
-   RAVEN_BASE_URL=https://raven.example.com
    ```
    Then start with the bundled Caddy service, which gets and renews the certificate:
    ```bash
    docker compose --profile https up -d --build
    ```
-   Resend only delivers webhooks to a public `https` address, and unsubscribe links in your emails use `RAVEN_BASE_URL`.
+   Resend only delivers webhooks to a public `https` address, and unsubscribe links in your emails need your public address, which is `https://` plus this domain.
+   Using your own reverse proxy instead? Set only `RAVEN_BASE_URL=https://raven.example.com`.
 2. **Resend key.** Create an API key in Resend ([API keys](https://resend.com/api-keys)). Either connect it per company in the dashboard
    (company page, **Email connection**, step 1) or set `RESEND_API_KEY` in `.env` for all companies. See [Keys and secrets](#keys-and-secrets).
 3. **Sender domain.** On the company page, step 2 shows the DNS records Resend needs for the sender's domain. Add them at your DNS provider and click **Check DNS now**.
@@ -175,7 +175,7 @@ below can also be done by an agent; see [Let your agent use it](#let-your-agent-
 | Log mode | Built in | Records emails as sent without contacting anyone; for trying and testing |
 
 Resend has a free tier and paid plans; see [Resend's pricing page](https://resend.com/pricing) for current limits and prices.
-Raven's own daily cap (`RAVEN_DAILY_CAP`, default 80 per rolling 24 hours) is a safety net you should match to your plan.
+Raven's own daily cap (`RAVEN_DAILY_CAP`, default 80 per rolling 24 hours) is a safety net you should match to your plan: set it in `.env` (`0` = no limit) and run `docker compose up -d`. Each company can also have its own **Daily limit** on its page in the dashboard.
 
 **What an adapter involves.** Sending is a single function, the `Transport` type in [`src/transport.ts`](src/transport.ts).
 But three more parts are Resend-specific: the delivery webhook route in [`src/server.ts`](src/server.ts) and `handleResendEvent` in
@@ -221,7 +221,10 @@ Revoke with `revoke_api_key` or in **Settings**.
 
 ## Let your agent use it
 
-Raven's MCP endpoint is `POST /mcp` (streamable HTTP, stateless) with `Authorization: Bearer <rvn_key>`. Give an agent a key
+The MCP server is part of Raven: same process, same address, nothing extra to install or run. It lives at `/mcp` on your Raven,
+for example `http://localhost:8787/mcp` or `https://raven.example.com/mcp`.
+
+The endpoint is `POST /mcp` (streamable HTTP, stateless) with `Authorization: Bearer <rvn_key>`. Give an agent a key
 without send rights. Replace `https://raven.example.com` with your base URL (local: `http://localhost:8787`).
 
 <details>
@@ -612,7 +615,7 @@ Opens and clicks also need open and click tracking turned on for the sending dom
 Every email gets an unsubscribe link (`<base url>/u/<token>`, a confirm button, then a confirmation page) and `List-Unsubscribe` headers.
 Unsubscribing stops every campaign for that contact and cancels their queued mail. A permanent bounce or a complaint reported by Resend sets the contact's status to `bounced` or `complained` and stops all mail to them. A temporary bounce (such as a full mailbox) marks only that one email as bounced; the contact stays subscribed.
 To unsubscribe someone yourself: `set_contact_status` with `"status":"unsubscribed"`.
-Unsubscribe links are signed with `RAVEN_SECRET` and use `RAVEN_BASE_URL`, so set both correctly before the first real send.
+Unsubscribe links are signed with `RAVEN_SECRET` and use your public URL (`RAVEN_DOMAIN` or `RAVEN_BASE_URL`), so get both right before the first real send.
 </details>
 
 ### Delivery stats (the Resend webhook)
@@ -677,7 +680,8 @@ Set them in `.env` (Docker Compose reads it) or in the process environment.
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `RAVEN_BASE_URL` | `http://localhost:<PORT>` | Public URL, no trailing slash. Used in unsubscribe and file links and the webhook address. An `https` value marks the login cookie Secure |
+| `RAVEN_DOMAIN` | unset | Your domain for the bundled HTTPS (`--profile https`). Caddy gets its certificate, and the public URL becomes `https://<domain>` |
+| `RAVEN_BASE_URL` | `https://<RAVEN_DOMAIN>`, else `http://localhost:<PORT>` | Public URL, no trailing slash. Set it only behind your own reverse proxy; it wins over `RAVEN_DOMAIN`. Used in unsubscribe and file links and the webhook address. An `https` value marks the login cookie Secure |
 | `RAVEN_ADMIN_PASSWORD` | empty | Dashboard password. Empty disables dashboard login |
 | `RAVEN_SECRET` | generated into `<data>/secret` | Signs cookies and unsubscribe links, encrypts saved Resend keys. Never change it once live |
 | `RAVEN_SEND_MODE` | `log` | `log` records without sending; `resend` sends for real |
@@ -689,7 +693,6 @@ Set them in `.env` (Docker Compose reads it) or in the process environment.
 | `RAVEN_DB_PATH` | `<data>/raven.db` | Database file |
 | `RAVEN_WORKER_INTERVAL_MS` | `15000` | How often the worker checks for due emails |
 | `RAVEN_SEND_GAP_MS` | `600` | Pause between sends, to stay under Resend's rate limit |
-| `RAVEN_DOMAIN` | unset | Docker Compose only: domain for the Caddy service (`--profile https`) |
 
 ## Connect your app
 
@@ -777,8 +780,8 @@ The backup contains the generated `secret` file and encrypted Resend keys; store
 <summary><b>HTTPS</b></summary>
 
 `docker compose --profile https up -d` adds a Caddy container running `caddy reverse-proxy --from $RAVEN_DOMAIN --to raven:8787`, publishing ports 80 and 443 and keeping certificates in the `caddy-data` volume.
-Requirements: `RAVEN_DOMAIN` set, its DNS pointing at the host, ports 80/443 reachable, and `RAVEN_BASE_URL=https://$RAVEN_DOMAIN`. Raven itself stays bound to `127.0.0.1:8787`.
-Already have a reverse proxy? Point it at `127.0.0.1:8787` and skip the profile.
+Requirements: `RAVEN_DOMAIN` set, its DNS pointing at the host, and ports 80/443 reachable. `RAVEN_BASE_URL` then defaults to `https://$RAVEN_DOMAIN`; remove it from `.env` if it still says `localhost`. Raven itself stays bound to `127.0.0.1:8787`.
+Already have a reverse proxy? Point it at `127.0.0.1:8787`, set `RAVEN_BASE_URL` to your public address and skip the profile.
 </details>
 
 Without Docker: Node 24+, `npm ci --omit=dev`, then `node src/server.ts` with the variables above in the environment.
@@ -845,7 +848,7 @@ Contributions welcome; see [CONTRIBUTING.md](CONTRIBUTING.md#email-providers-oth
 <details>
 <summary><b>I cannot log in on localhost</b></summary>
 
-`RAVEN_BASE_URL` starts with `https`, so the login cookie is marked Secure and the browser drops it over plain `http`. Use `RAVEN_BASE_URL=http://localhost:8787` locally, and recreate the container. Also check that `RAVEN_ADMIN_PASSWORD` is set.
+Your public URL (`RAVEN_BASE_URL`, or `RAVEN_DOMAIN`) uses `https`, so the login cookie is marked Secure and the browser drops it over plain `http`. Locally, unset `RAVEN_DOMAIN` and use `RAVEN_BASE_URL=http://localhost:8787`, and recreate the container. Also check that `RAVEN_ADMIN_PASSWORD` is set.
 </details>
 
 <details>

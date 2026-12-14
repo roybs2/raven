@@ -379,3 +379,11 @@ test('a domain whose tracking or fallback record is missing can still send', asy
   assert.equal(domainReady({ status: 'partially_verified', records: [] }), false);
   assert.equal(domainReady({ status: 'pending', records: [dkim, r('SPF', 'CNAME', 'verified')] }), false);
 });
+
+test('public URL: RAVEN_BASE_URL wins, then RAVEN_DOMAIN, then localhost', async () => {
+  const { baseUrlFrom } = await import('../src/config.ts');
+  assert.equal(baseUrlFrom({}), 'http://localhost:8787');
+  assert.equal(baseUrlFrom({ PORT: '9000' }), 'http://localhost:9000');
+  assert.equal(baseUrlFrom({ RAVEN_DOMAIN: 'raven.example.com' }), 'https://raven.example.com');
+  assert.equal(baseUrlFrom({ RAVEN_DOMAIN: 'raven.example.com', RAVEN_BASE_URL: 'https://mail.example.com/' }), 'https://mail.example.com');
+});
