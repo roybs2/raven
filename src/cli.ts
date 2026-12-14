@@ -9,6 +9,6 @@ openDb();
 if (!op || op === 'ops') {
   for (const o of ops) console.log(`${o.name.padEnd(20)} ${o.description}`);
 } else {
-  const result = await runOp({ name: 'cli', projectId: null, canSend: true }, op, input ? JSON.parse(input) : {});
+  const result = await runOp({ name: 'cli', projectId: null, canSend: true, person: true }, op, input ? JSON.parse(input) : {});
   console.log(JSON.stringify(result, null, 2));
 }

@@ -5,14 +5,19 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { config } from './config.ts';
 import { openDb } from './db.ts';
-import { actorForKey, handleResendEvent, publicFile, RavenError, tick, unsubscribeContact, type Actor } from './core.ts';
+import { actorForKey, handleResendEvent, publicFile, RavenError, recordEngagement, tick, unsubscribeContact, type Actor } from './core.ts';
+import { pollMailboxes } from './mailboxes.ts';
+import { readClick, readOpenToken } from './tracking.ts';
 import { webhookSecretFor } from './connect.ts';
 import { readSessionCookie, readUnsubscribeToken, safeEqual, sessionCookie, verifySvix } from './crypto.ts';
 import { escapeHtml } from './render.ts';
 import { describeOps, onWrite, runOp } from './ops.ts';
 import { handleMcp } from './mcp.ts';
 
-const ADMIN: Actor = { name: 'dashboard', projectId: null, canSend: true };
+const ADMIN: Actor = { name: 'dashboard', projectId: null, canSend: true, person: true };
+
+// A 1x1 transparent GIF.
+const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 const publicDir = join(import.meta.dirname, '..', 'public');
 
 function actorFrom(c: Context): Actor | null {
@@ -83,6 +88,20 @@ export function createApp() {
     return new Response(new Uint8Array(f.data), { headers: { 'Content-Type': f.row.content_type, 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': `${inline ? 'inline' : 'attachment'}; filename="${f.row.filename.replace(/"/g, '')}"` } });
   });
 
+  // ----- open and click tracking (SMTP mail) -----
+  // A bad token still gets the picture, so a mail never shows a broken image. HEAD (link checkers, previews) counts nothing.
+  app.get('/o/:token', (c) => {
+    const id = readOpenToken(c.req.param('token')!.replace(/\.gif$/, ''));
+    if (id !== null && c.req.method !== 'HEAD') recordEngagement(id, 'open');
+    return new Response(new Uint8Array(PIXEL), { headers: { 'Content-Type': 'image/gif', 'Cache-Control': 'no-store, max-age=0', 'Content-Length': String(PIXEL.length) } });
+  });
+  app.get('/c/:token', (c) => {
+    const hit = readClick(c.req.param('token')!, c.req.query('u') ?? '');
+    if (!hit) return c.html(page('Link', '<p>This link is not valid.</p>'), 404);
+    if (c.req.method !== 'HEAD') recordEngagement(hit.messageId, 'click');
+    return new Response(null, { status: 302, headers: { Location: hit.url, 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
+  });
+
   // ----- Resend webhooks -----
   // /webhooks/resend: the server's Resend account. /webhooks/resend/<company>: a company's own account.
   app.post('/webhooks/resend/:project?', async (c) => {
@@ -121,11 +140,13 @@ export function createApp() {
 if (import.meta.main) {
   openDb();
   if (!config.adminPassword) console.warn('[raven] RAVEN_ADMIN_PASSWORD is not set: the dashboard login is disabled');
-  if (!config.resendWebhookSecret && config.resendApiKey && config.sendMode === 'resend') console.warn('[raven] RESEND_WEBHOOK_SECRET is not set: companies using RESEND_API_KEY get no deliveries, opens, clicks, bounces or complaints');
+  if (!config.resendWebhookSecret && config.resendApiKey && config.live) console.warn('[raven] RESEND_WEBHOOK_SECRET is not set: companies using RESEND_API_KEY get no deliveries, opens, clicks, bounces or complaints');
   if (!process.env.RAVEN_SECRET) console.warn(`[raven] RAVEN_SECRET is not set: using the generated one in ${join(config.dataDir, 'secret')}. Back it up with the data`);
   const app = createApp();
   serve({ fetch: app.fetch, port: config.port }, (info) => console.log(`[raven] listening on :${info.port} (send mode: ${config.sendMode})`));
   setInterval(tick, config.workerIntervalMs);
+  // Replies and bounces for SMTP mailboxes. Live mode only: pollMailboxes does nothing otherwise, and never overlaps itself.
+  if (config.live) setInterval(() => void pollMailboxes().catch((e) => console.error('[raven] mailbox poll failed', e)), 120_000);
   onWrite(() => setTimeout(tick, 100));
   void tick();
 }

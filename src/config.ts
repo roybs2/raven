@@ -26,8 +26,10 @@ export const config = {
   dataDir,
   dbPath: env.RAVEN_DB_PATH || join(dataDir, 'raven.db'),
   filesDir: join(dataDir, 'files'),
-  // "resend" sends for real. "log" stores the message as sent without calling anyone (dev and tests).
-  sendMode: (env.RAVEN_SEND_MODE || 'log') as 'resend' | 'log',
+  // "live" (or the older name "resend") sends for real. Anything else is log mode: messages are stored as sent without calling anyone (dev and tests).
+  sendMode: (env.RAVEN_SEND_MODE || 'log') as 'resend' | 'live' | 'log',
+  /** True only in live mode: the one switch for SMTP, IMAP and Resend. */
+  get live(): boolean { return this.sendMode === 'resend' || this.sendMode === 'live'; },
   resendApiKey: env.RESEND_API_KEY || '',
   resendWebhookSecret: env.RESEND_WEBHOOK_SECRET || '',
   adminPassword: env.RAVEN_ADMIN_PASSWORD || '',

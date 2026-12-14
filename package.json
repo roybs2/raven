@@ -1,7 +1,7 @@
 {
   "name": "raven",
   "version": "1.0.0",
-  "description": "Agent-first email campaigns, self-hosted: welcome sequences, newsletters, broadcasts and event triggers on Resend, driven by REST and MCP.",
+  "description": "Agent-first email campaigns, self-hosted: welcome sequences, newsletters, broadcasts, event triggers and cold sequences, sent through Resend or your own SMTP mailbox, driven by REST and MCP.",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -15,6 +15,10 @@
     "email",
     "mcp",
     "resend",
+    "smtp",
+    "imap",
+    "cold-email",
+    "utm",
     "newsletter",
     "email-sequences",
     "self-hosted",
@@ -33,11 +37,18 @@
     "@hono/node-server": "^2.1.11",
     "@modelcontextprotocol/sdk": "^1.32.2",
     "hono": "^5.0.2",
+    "imapflow": "^2.12.4",
+    "mailparser": "^3.15.5",
     "marked": "^18.4.1",
+    "nodemailer": "^10.6.7",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/mailparser": "^3.9.0",
     "@types/node": "^26.6.12",
+    "@types/nodemailer": "^8.0.2",
+    "@types/smtp-server": "^3.5.13",
+    "smtp-server": "^3.21.12",
     "typescript": "^7.0.2"
   },
   "private": true,

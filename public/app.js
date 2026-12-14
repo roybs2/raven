@@ -1,7 +1,7 @@
 // Raven dashboard. Plain JS, no build step. Every action calls the same /api ops agents use.
 
 const $app = document.getElementById('app');
-const state = { project: localStorage.getItem('raven.project') || '', projects: [], sendMode: '' };
+const state = { project: localStorage.getItem('raven.project') || '', projects: [], sendMode: '', newReplies: 0 };
 
 // ---------- helpers ----------
 function h(tag, attrs, ...kids) {
@@ -43,10 +43,12 @@ const tags = (list) => (list || []).map((t) => h('span', { class: 'tag' }, t));
 const go = (path) => { location.hash = path; };
 const field = (label, input) => h('label', { class: 'f' }, h('span', {}, label), input);
 const splitList = (s) => s.split(',').map((x) => x.trim()).filter(Boolean);
+const asList = (key) => (r) => (Array.isArray(r) ? r : r?.[key] || []);
 function confirmDo(msg, fn) { return act(async (e) => { if (confirm(msg)) await fn(e); }); }
 
 // ---------- shell ----------
-const NAV = [['', 'Overview'], ['contacts', 'Contacts'], ['emails', 'Emails'], ['campaigns', 'Campaigns'], ['triggers', 'Triggers'], ['log', 'Send log'], ['companies', 'Companies'], ['settings', 'Settings']];
+const NAV = [['', 'Overview'], ['contacts', 'Contacts'], ['emails', 'Emails'], ['campaigns', 'Campaigns'], ['replies', 'Replies'], ['triggers', 'Triggers'], ['log', 'Send log'], ['companies', 'Companies'], ['settings', 'Settings']];
+const isLive = (mode) => mode === 'resend' || mode === 'live';
 
 function shell(active, content) {
   const sel = h('select', { onchange: (e) => { state.project = e.target.value; localStorage.setItem('raven.project', state.project); route(); } },
@@ -55,8 +57,8 @@ function shell(active, content) {
     h('nav', { class: 'side' },
       h('div', { class: 'brand' }, '🐦‍⬛ Raven'),
       state.projects.length ? sel : null,
-      NAV.map(([path, label]) => h('a', { href: `#/${path}`, class: active === path ? 'on' : '' }, label)),
-      h('div', { class: 'foot' }, `Sending: ${state.sendMode === 'resend' ? 'live (Resend)' : 'log only'}`, h('form', { method: 'post', action: '/logout' }, h('button', { class: 'small', style: 'margin-top:8px' }, 'Sign out')))),
+      NAV.map(([path, label]) => h('a', { href: `#/${path}`, class: active === path ? 'on' : '' }, path === 'replies' && state.newReplies ? `${label} (${state.newReplies})` : label)),
+      h('div', { class: 'foot' }, `Sending: ${isLive(state.sendMode) ? 'live' : 'log only'}`, h('form', { method: 'post', action: '/logout' }, h('button', { class: 'small', style: 'margin-top:8px' }, 'Sign out')))),
     h('main', {}, content)));
 }
 
@@ -94,25 +96,27 @@ async function overview() {
 function campaignTable(list) {
   if (!list.length) return h('p', { class: 'muted' }, 'No campaigns yet.');
   return h('table', {},
-    h('tr', {}, ['Name', 'Kind', 'Status', 'Steps', 'In progress', 'Sent', 'Opened', 'Clicked', 'Held'].map((x) => h('th', {}, x))),
+    h('tr', {}, ['Name', 'Kind', 'Status', 'Steps', 'In progress', 'Sent', 'Opened', 'Clicked', 'Replied', 'Held'].map((x) => h('th', {}, x))),
     list.map((c) => h('tr', {},
-      h('td', {}, h('a', { href: `#/campaign/${c.id}` }, c.name)), h('td', {}, c.kind), h('td', {}, pill(c.status)), h('td', { class: 'num' }, c.steps.length),
+      h('td', {}, h('a', { href: `#/campaign/${c.id}` }, c.name)), h('td', {}, c.kind, c.channel === 'cold' ? h('span', { class: 'pill prospect', style: 'margin-left:6px' }, 'cold') : null), h('td', {}, pill(c.status)), h('td', { class: 'num' }, c.steps.length),
       h('td', { class: 'num' }, c.enrollments.active || 0), h('td', { class: 'num' }, c.messages.sent || 0), h('td', { class: 'num' }, c.messages.opened || 0),
-      h('td', { class: 'num' }, c.messages.clicked || 0), h('td', { class: 'num' }, c.messages.held ? h('span', { class: 'warn' }, c.messages.held) : 0))));
+      h('td', { class: 'num' }, c.messages.clicked || 0), h('td', { class: 'num' }, c.channel === 'cold' || c.messages.replied ? (c.messages.replied || 0) : '–'), h('td', { class: 'num' }, c.messages.held ? h('span', { class: 'warn' }, c.messages.held) : 0))));
 }
 
 async function contacts(params) {
-  const filter = { project: state.project, search: params.get('q') || undefined, tag: params.get('tag') || undefined, status: params.get('status') || undefined, limit: 100 };
+  const filter = { project: state.project, search: params.get('q') || undefined, tag: params.get('tag') || undefined, status: params.get('status') || undefined, kind: params.get('kind') || undefined, limit: 100 };
   const { total, contacts: list } = await api('list_contacts', filter);
   const qInput = h('input', { placeholder: 'Search email or name', value: filter.search || '' });
   const tagInput = h('input', { placeholder: 'Tag', value: filter.tag || '', style: 'width:120px' });
   const status = h('select', {}, ['', 'subscribed', 'unsubscribed', 'bounced', 'complained'].map((s) => h('option', { value: s, selected: s === (filter.status || '') }, s || 'Any status')));
-  const apply = () => go(`/contacts?${new URLSearchParams(Object.entries({ q: qInput.value, tag: tagInput.value, status: status.value }).filter(([, v]) => v))}`);
+  const kind = h('select', {}, [['', 'Everyone'], ['subscriber', 'Subscribers'], ['prospect', 'Prospects']].map(([v, l]) => h('option', { value: v, selected: v === (filter.kind || '') }, l)));
+  const apply = () => go(`/contacts?${new URLSearchParams(Object.entries({ q: qInput.value, tag: tagInput.value, status: status.value, kind: kind.value }).filter(([, v]) => v))}`);
   return h('div', {},
-    h('h1', {}, 'Contacts', h('span', { class: 'muted small' }, `${total} total`), h('span', { class: 'grow' }), h('button', { class: 'primary', onclick: () => contactDialog() }, 'Add contact')),
-    h('div', { class: 'row', style: 'margin-bottom:12px' }, qInput, tagInput, status, h('button', { onclick: apply }, 'Filter')),
-    h('table', {}, h('tr', {}, ['Email', 'Name', 'Tags', 'Status', 'Added'].map((x) => h('th', {}, x))),
-      list.map((c) => h('tr', {}, h('td', {}, h('a', { href: `#/contact/${encodeURIComponent(c.email)}` }, c.email)), h('td', {}, c.name), h('td', {}, tags(c.tags)), h('td', {}, pill(c.status)), h('td', { class: 'small muted' }, when(c.created_at))))));
+    h('h1', {}, 'Contacts', h('span', { class: 'muted small' }, `${total} total`), h('span', { class: 'grow' }), h('button', { onclick: () => importDialog() }, 'Import prospects'), h('button', { class: 'primary', onclick: () => contactDialog() }, 'Add contact')),
+    h('div', { class: 'row', style: 'margin-bottom:12px' }, qInput, tagInput, kind, status, h('button', { onclick: apply }, 'Filter')),
+    h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, ['Email', 'Name', 'Kind', 'Source', 'Country', 'Tags', 'Status', 'Added'].map((x) => h('th', {}, x))),
+      list.map((c) => h('tr', {}, h('td', {}, h('a', { href: `#/contact/${encodeURIComponent(c.email)}` }, c.email)), h('td', {}, c.name), h('td', {}, pill(c.kind || 'subscriber')), h('td', {}, c.source || '–'), h('td', {}, c.country || '–'), h('td', {}, tags(c.tags)), h('td', {}, pill(c.status)), h('td', { class: 'small muted' }, when(c.created_at)))))),
+    h('p', { class: 'small muted' }, 'Subscribers gave you their email. Prospects did not, so newsletters and welcome emails never include them.'));
 }
 
 function contactDialog(existing) {
@@ -136,7 +140,7 @@ function contactDialog(existing) {
 async function contactPage(email) {
   const c = await api('get_contact', { project: state.project, email });
   return h('div', {},
-    h('h1', {}, c.email, pill(c.status), h('span', { class: 'grow' }),
+    h('h1', {}, c.email, pill(c.status), pill(c.kind || 'subscriber'), c.source ? h('span', { class: 'muted small' }, `from ${c.source}${c.country ? `, ${c.country}` : ''}`) : null, h('span', { class: 'grow' }),
       h('button', { onclick: () => contactDialog(c) }, 'Edit'),
       c.status === 'subscribed'
         ? h('button', { class: 'danger', onclick: confirmDo('Unsubscribe this contact? All their campaigns stop.', async () => { await api('set_contact_status', { project: state.project, email, status: 'unsubscribed' }); route(); }) }, 'Unsubscribe')
@@ -274,11 +278,12 @@ async function emailEditor(id) {
 async function campaigns() {
   const list = await api('list_campaigns', { project: state.project });
   const name = h('input', { placeholder: 'Campaign name' });
-  const kind = h('select', {}, h('option', { value: 'sequence' }, 'Sequence (welcome, onboarding)'), h('option', { value: 'broadcast' }, 'Broadcast (newsletter, announcement)'));
+  const kind = h('select', {}, h('option', { value: 'sequence' }, 'Sequence (welcome, onboarding)'), h('option', { value: 'broadcast' }, 'Broadcast (newsletter, announcement)'), h('option', { value: 'cold' }, 'Cold sequence (people who never gave you their email)'));
   return h('div', {},
     h('h1', {}, 'Campaigns'),
     h('div', { class: 'card row' }, name, kind, h('button', { class: 'primary', onclick: act(async () => {
-      const c = await api('create_campaign', { project: state.project, name: name.value || 'Untitled', kind: kind.value });
+      const cold = kind.value === 'cold';
+      const c = await api('create_campaign', { project: state.project, name: name.value || 'Untitled', kind: cold ? 'sequence' : kind.value, ...(cold ? { channel: 'cold' } : {}) });
       go(`/campaign/${c.id}`);
     }) }, 'Create')),
     campaignTable(list));
@@ -294,14 +299,18 @@ async function campaignPage(id) {
   const first = await api('get_campaign', { campaign_id: Number(id) });
   followProject(first.project_id);
   const [c, emailsList, triggers] = [first, ...(await Promise.all([api('list_emails', { project: state.project }), api('list_triggers', { project: state.project })]))];
+  const cold = c.channel === 'cold';
+  const mailboxes = cold ? await api('list_mailboxes', { project: state.project }).then(asList('mailboxes')).catch(() => []) : [];
   const editable = c.kind === 'sequence' || ['draft', 'scheduled'].includes(c.status);
   let steps = c.steps.map((s) => ({
     email_id: s.email_id ?? undefined, delay_minutes: s.delay_minutes, skip_if: s.skip_if, only_if: s.only_if, add_tags: s.add_tags, window: s.window, expire_minutes: s.expire_minutes,
     variants: s.variants?.map((v) => ({ when: v.when, email_id: v.email_id, add_tags: v.add_tags })),
   }));
   const proj = state.projects.find((p) => p.id === c.project_id) || {};
-  const senderSel = h('select', { disabled: !editable }, (proj.all_senders || []).map((x) => h('option', { value: x.key, selected: x.key === c.sender }, `${x.key === 'default' ? 'Default' : x.key}: ${x.from}`)));
-  const fromOf = () => (proj.all_senders || []).find((x) => x.key === senderSel.value)?.from || c.from;
+  const sendersFor = (proj.all_senders || []).filter((x) => !cold || x.cold || x.key === c.sender);
+  const senderSel = h('select', { disabled: !editable, onchange: () => drawTrackNote() }, sendersFor.map((x) => h('option', { value: x.key, selected: x.key === c.sender }, `${x.key === 'default' ? 'Default' : x.key}: ${x.from}${x.via ? ` (via ${x.via === 'smtp' ? 'SMTP' : 'Resend'})` : ''}`)));
+  const senderInfo = () => (proj.all_senders || []).find((x) => x.key === senderSel.value);
+  const fromOf = () => senderInfo()?.from || c.from;
   const stepsBox = h('div', { class: 'steps' });
   const emailOpts = (sel) => emailsList.map((e) => h('option', { value: e.id, selected: e.id === sel }, `${e.name} — ${e.subject}`));
   const csv = (list) => (list || []).join(', ');
@@ -363,6 +372,39 @@ async function campaignPage(id) {
   const sched = h('input', { type: 'datetime-local', value: c.scheduled_at ? new Date(new Date(c.scheduled_at).getTime() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16) : '' });
 
   // Sequence settings: send window, minimum gap, exit and max age.
+  const tr = c.tracking || {};
+  const trUtm = tr.utm || {};
+  const trOpens = h('input', { type: 'checkbox', checked: tr.opens !== false, disabled: !editable, onchange: () => drawExample() });
+  const trClicks = h('input', { type: 'checkbox', checked: tr.clicks !== false, disabled: !editable });
+  const utmOn = h('input', { type: 'checkbox', checked: trUtm.on !== false && !!c.tracking, disabled: !editable, onchange: () => drawExample() });
+  const utmSource = h('input', { value: trUtm.source ?? 'raven', disabled: !editable, oninput: () => drawExample() });
+  const utmMedium = h('input', { value: trUtm.medium ?? 'email', disabled: !editable, oninput: () => drawExample() });
+  const autoCampaign = c.utm_example?.utm_campaign || slugify(c.name) || `campaign-${c.id}`;
+  const utmCampaign = h('input', { value: trUtm.campaign || '', placeholder: autoCampaign, disabled: !editable, oninput: () => drawExample() });
+  const utmContent = h('input', { value: trUtm.content || '', placeholder: 'email-{n}', disabled: !editable, oninput: () => drawExample() });
+  const example = h('code', { style: 'word-break:break-all' });
+  const trackNote = h('p', { class: 'small muted' });
+  function drawExample() {
+    const q = new URLSearchParams({ utm_source: utmSource.value || 'raven', utm_medium: utmMedium.value || 'email', utm_campaign: utmCampaign.value || autoCampaign, utm_content: (utmContent.value || 'email-{n}').replaceAll('{n}', '1') });
+    fill(example, utmOn.checked ? `https://example.com/?${q}` : 'https://example.com/ (links are left as you wrote them)');
+  }
+  function drawTrackNote() {
+    fill(trackNote, senderInfo()?.via === 'resend' ? 'This campaign sends through Resend, so opens and clicks are switched on or off in your Resend settings. The tags below still work.' : null);
+  }
+  const trackCard = h('div', { class: 'card' },
+    h('h2', { style: 'margin-top:0' }, 'Tracking'),
+    trackNote,
+    h('label', { class: 'row small' }, trOpens, 'Count opens (a tiny invisible image)'),
+    h('label', { class: 'row small' }, trClicks, 'Count clicks (links go through Raven first)'),
+    cold ? h('p', { class: 'small warn' }, 'Tracking can make cold email more likely to land in spam. Consider switching opens and clicks off.') : null,
+    h('label', { class: 'row small', style: 'margin-top:8px' }, utmOn, 'Add UTM tags to links, so your analytics shows where visits came from'),
+    h('div', { class: 'row' },
+      h('div', { class: 'grow' }, field('Source', utmSource)), h('div', { class: 'grow' }, field('Medium', utmMedium)),
+      h('div', { class: 'grow' }, field('Campaign (empty = automatic)', utmCampaign)), h('div', { class: 'grow' }, field('Content (empty = automatic, {n} is the email number)', utmContent))),
+    h('div', { class: 'small' }, h('span', { class: 'muted' }, 'Example link in email 1: '), example));
+  drawExample(); drawTrackNote();
+  const trackingInput = () => ({ opens: trOpens.checked, clicks: trClicks.checked, utm: { on: utmOn.checked, source: utmSource.value.trim(), medium: utmMedium.value.trim(), campaign: utmCampaign.value.trim() || null, content: utmContent.value.trim() || null } });
+
   const w = c.window || {};
   const winOn = h('input', { type: 'checkbox', checked: !!c.window, disabled: !editable });
   const winFrom = h('input', { type: 'time', value: w.from || '09:00', disabled: !editable });
@@ -393,7 +435,7 @@ async function campaignPage(id) {
     }) }, 'Show')), sample.out) : null;
 
   const save = act(async () => {
-    const input = { campaign_id: c.id, steps: c.kind === 'broadcast' ? steps.slice(0, 1) : steps, sender: senderSel.value };
+    const input = { campaign_id: c.id, steps: c.kind === 'broadcast' ? steps.slice(0, 1) : steps, sender: senderSel.value, tracking: trackingInput() };
     if (c.kind === 'sequence') {
       input.window = winOn.checked ? { from: winFrom.value, to: winTo.value, timezone: winTz.value || 'UTC', days: splitList(winDays.value).length ? splitList(winDays.value) : undefined } : null;
       input.min_gap_minutes = gapH.value ? Math.round(Number(gapH.value) * 60) : null;
@@ -416,14 +458,31 @@ async function campaignPage(id) {
   if (c.status !== 'archived') actions.push(h('button', { class: 'danger', onclick: confirmDo('Archive? This ends every enrollment and turns its triggers off.', async () => { await api('archive_campaign', { campaign_id: c.id }); go('/campaigns'); }) }, 'Archive'));
 
   const m = c.messages;
-  const enrollIn = h('input', { placeholder: 'emails, comma separated', style: 'flex:1' });
+  const readiness = cold && ['draft', 'paused'].includes(c.status) ? (() => {
+    const sInfo = senderInfo();
+    const mb = mailboxes.find((x) => sInfo && (sInfo.mailbox_id === x.id || sInfo.key === `mailbox-${x.id}` || (sInfo.key === 'default' && x.is_default) || x.email === sInfo.from_email || sInfo.from?.includes(`<${x.email}>`) || sInfo.from === x.email));
+    const row = (ok, label, text) => h('div', { class: 'chk' }, h('b', { class: ok ? 'ok' : 'bad' }, ok ? '✓' : '✕'), h('span', {}, label), h('span', { class: ok ? 'muted' : 'bad' }, text));
+    const prospects = (c.enrollments.active || 0) + (c.enrollments.done || 0) + (c.enrollments.held || 0);
+    if (Array.isArray(c.cold_problems)) return h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Ready to start?'),
+      c.cold_problems.length ? c.cold_problems.map((t) => row(false, 'To do', t[0].toUpperCase() + t.slice(1))) : row(true, 'Set up', 'Mailbox, emails and opt-out text are in place.'),
+      row(prospects > 0, 'Prospects', prospects ? `${prospects} added` : 'None added yet. Enroll imported prospects below.'));
+    return h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Ready to start?'),
+      row(!!sInfo?.cold && (!mb || mb.status !== 'error'), 'Mailbox', !sInfo?.cold ? 'Pick a mailbox that is set up for cold email, then save.' : mb && mb.status === 'error' ? `${mb.email} has a problem: ${mb.last_error || 'sign-in failed'}` : `${sInfo.from} is connected`),
+      row(!mb || !!mb.imap_host, 'Replies', !mb || mb.imap_host ? 'Replies and bounces are read over IMAP' : 'This mailbox has no IMAP, so Raven cannot see replies'),
+      row(steps.length > 0, 'Emails', steps.length ? `${steps.length} in the sequence` : 'Add at least one email'),
+      row(!!proj.footer, 'Opt-out', proj.footer ? 'Unsubscribe link and postal address included' : 'Add a postal address in the company settings'),
+      row(prospects > 0, 'Prospects', prospects ? `${prospects} added` : 'None added yet. Enroll imported prospects below.'));
+  })() : null;
+  const enrollIn = h('input', { placeholder: cold ? 'prospect emails, comma separated' : 'emails, comma separated', style: 'flex:1' });
   const enrollTag = h('input', { placeholder: 'or everyone tagged…', style: 'width:180px' });
   const myTriggers = triggers.filter((t) => t.campaign_id === c.id);
   return h('div', {},
-    h('h1', {}, h('a', { href: '#/campaigns' }, 'Campaigns'), h('span', { class: 'muted' }, '›'), c.name, pill(c.status), h('span', { class: 'muted small' }, c.kind), h('span', { class: 'grow' }), actions),
+    h('h1', {}, h('a', { href: '#/campaigns' }, 'Campaigns'), h('span', { class: 'muted' }, '›'), c.name, pill(c.status), h('span', { class: 'muted small' }, cold ? 'cold sequence' : c.kind), h('span', { class: 'grow' }), actions),
+    cold ? h('p', { class: 'small muted' }, 'Cold email goes only to imported prospects, only through a mailbox set up for it, and stops when someone replies, opts out or bounces.') : null,
+    readiness,
     c.approved_by ? h('p', { class: 'small muted' }, `Approved by ${c.approved_by}, ${when(c.approved_at)}`) : null,
     h('div', { class: 'tiles' },
-      ...[['active', c.enrollments.active], ['done', c.enrollments.done], ['held', c.enrollments.held], ['sent', m.sent], ['delivered', m.delivered], ['opened', m.opened], ['clicked', m.clicked], ['bounced', m.bounced]]
+      ...[['active', c.enrollments.active], ['done', c.enrollments.done], ['held', c.enrollments.held], ['sent', m.sent], ['delivered', m.delivered], ['opened', m.opened], ['clicked', m.clicked], ['bounced', m.bounced], ...(cold || m.replied ? [['replied', m.replied]] : [])]
         .map(([l, n]) => h('div', { class: 'tile' }, h('div', { class: 'n' }, n || 0), h('div', { class: 'l' }, l)))),
     h('div', { class: 'card' },
       field('Send from', senderSel),
@@ -433,14 +492,17 @@ async function campaignPage(id) {
         h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Has any of these tags', anyIn)), h('div', { class: 'grow' }, field('Has all of these tags', allIn)), h('div', { class: 'grow' }, field('Exclude tags', exIn))),
         field('Send at (empty = when approved)', sched)) : null,
       editable && h('button', { class: 'primary', onclick: save }, 'Save changes')),
+    trackCard,
     settingsCard,
     sampleCard,
     c.kind === 'sequence' ? h('div', { class: 'card' },
       h('h2', { style: 'margin-top:0' }, 'How people get in'),
-      myTriggers.length ? h('ul', {}, myTriggers.map((t) => h('li', {}, 'When event ', h('code', {}, t.event), ` happens → ${t.action}`, t.enabled ? '' : ' (off)'))) : h('p', { class: 'muted' }, 'No triggers. Add one under Triggers, or enroll people by hand:'),
+      myTriggers.length && !cold ? h('ul', {}, myTriggers.map((t) => h('li', {}, 'When event ', h('code', {}, t.event), ` happens → ${t.action}`, t.enabled ? '' : ' (off)'))) : cold ? h('p', { class: 'muted' }, 'Cold sequences take imported prospects only (Contacts, then Import prospects). Triggers cannot add people to them. Anyone who is not an imported prospect is skipped.')
+        : h('p', { class: 'muted' }, 'No triggers. Add one under Triggers, or enroll people by hand:'),
       h('div', { class: 'row' }, enrollIn, enrollTag, h('button', { onclick: act(async () => {
         const r = await api('enroll', { campaign_id: c.id, emails: splitList(enrollIn.value), audience: enrollTag.value ? { tags_any: [enrollTag.value] } : undefined });
-        toast(`Enrolled ${r.enrolled}, already in ${r.already}, unsubscribed ${r.unsubscribed}`); route();
+        const skipped = (r.unknown || 0) + (r.wrong_kind || 0);
+        toast(`Enrolled ${r.enrolled}, already in ${r.already}, unsubscribed ${r.unsubscribed}${skipped ? `, skipped ${skipped} (${cold ? 'not imported prospects' : 'not found'})` : ''}`); route();
       }) }, 'Enroll'))) : null,
     h('h2', {}, 'Recent sends'),
     messageTable((await api('list_messages', { project: state.project, campaign_id: c.id, limit: 50 })).messages));
@@ -520,6 +582,180 @@ async function logPage(params) {
   return h('div', {}, h('h1', {}, 'Send log', h('span', { class: 'muted small' }, `${total}`), h('span', { class: 'grow' }), sel), messageTable(messages));
 }
 
+
+// ---------- replies ----------
+async function repliesPage() {
+  const first = await api('list_replies', { project: state.project, limit: 100 });
+  state.newReplies = first.new_count || 0;
+  let list = first.replies || [];
+  let selected = list[0]?.id ?? null;
+  const listBox = h('div', { class: 'scroll' });
+  const detail = h('div');
+  const who = (r) => r.contact_name || r.contact_email || r.from_email || r.email || '(unknown)';
+  const addr = (r) => r.contact_email || r.from_email || r.email || '';
+  const label = (s) => (s || '').replace('_', ' ');
+  async function reload() {
+    const r = await api('list_replies', { project: state.project, limit: 100 });
+    list = r.replies || []; state.newReplies = r.new_count || 0;
+    if (!list.some((x) => x.id === selected)) selected = list[0]?.id ?? null;
+    draw();
+    document.querySelectorAll('nav.side a').forEach((a) => { if (a.getAttribute('href') === '#/replies') a.textContent = state.newReplies ? `Replies (${state.newReplies})` : 'Replies'; });
+  }
+  const mark = (r, status, ask) => ask ? confirmDo(ask, async () => { await api('mark_reply', { reply_id: r.id, status }); toast('Done'); await reload(); }) : act(async () => { await api('mark_reply', { reply_id: r.id, status }); toast('Done'); await reload(); });
+  function draw() {
+    fill(listBox, list.length ? h('table', {}, h('tr', {}, ['From', 'Campaign', 'Status', 'When'].map((x) => h('th', {}, x))),
+      list.map((r) => h('tr', { style: r.id === selected ? 'background:var(--bg)' : '' },
+        h('td', {}, h('a', { href: '#/replies', onclick: (e) => { e.preventDefault(); selected = r.id; draw(); } }, who(r)), r.status === 'new' ? h('b', { class: 'warn', style: 'margin-left:6px' }, '•') : null),
+        h('td', {}, r.campaign_name || r.campaign || '–'),
+        h('td', {}, pill(r.kind === 'auto_reply' ? 'out of office' : label(r.status))),
+        h('td', { class: 'small muted' }, when(r.received_at || r.created_at)))))
+      : h('p', { class: 'muted' }, 'No replies yet. When a prospect answers a cold email, it shows up here.'));
+    const r = list.find((x) => x.id === selected);
+    fill(detail, r ? h('div', { class: 'card' },
+      h('div', { class: 'row' }, h('b', {}, who(r)), h('span', { class: 'muted' }, addr(r))),
+      r.subject ? h('div', { class: 'small muted' }, r.subject) : null,
+      h('pre', { style: 'max-height:none;white-space:pre-wrap' }, r.text || '(empty)'),
+      h('p', { class: `small ${r.kind === 'auto_reply' ? 'warn' : 'ok'}` }, r.status === 'blocked' ? 'Blocked: this address will not get email from this company again.'
+        : r.kind === 'auto_reply' ? 'Automatic reply: the next email was delayed by 5 days.' : 'The cold sequence for this person stopped automatically.'),
+      h('div', { class: 'row' },
+        h('button', { onclick: mark(r, 'interested') }, 'Interested'), h('button', { onclick: mark(r, 'not_interested') }, 'Not interested'),
+        h('button', { class: 'danger', onclick: mark(r, 'blocked', 'Opt this person out and block them? They will not get any email from this company again.') }, 'Opt out and block')),
+      h('p', { class: 'small muted' }, 'Answer from your normal inbox. Raven only tracks the result.')) : null);
+  }
+  draw();
+  return h('div', {}, h('h1', {}, 'Replies', h('span', { class: 'muted small' }, `${first.total ?? list.length} total`)), listBox, h('div', { style: 'margin-top:16px' }, detail));
+}
+
+// ---------- import prospects ----------
+// Real CSV: quotes, doubled quotes, newlines inside quotes, BOM, and , ; or tab as the separator.
+function parseCsv(text) {
+  text = text.replace(/^﻿/, '');
+  const first = text.split(/\r?\n/, 1)[0] || '';
+  let delim = ',', best = -1;
+  for (const d of [',', ';', '\t']) {
+    let n = 0, q = false;
+    for (const ch of first) { if (ch === '"') q = !q; else if (ch === d && !q) n++; }
+    if (n > best) { best = n; delim = d; }
+  }
+  const rows = []; let row = [], cell = '', q = false, any = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"') { if (text[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += ch;
+    } else if (ch === '"' && cell === '') { q = true; any = true; }
+    else if (ch === delim) { row.push(cell); cell = ''; any = true; }
+    else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      if (any || cell !== '') { row.push(cell); rows.push(row); }
+      row = []; cell = ''; any = false;
+    } else { cell += ch; any = true; }
+  }
+  if (any || cell !== '') { row.push(cell); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c.trim() !== ''));
+}
+
+function guessColumn(name, sample) {
+  const n = String(name).toLowerCase().replace(/[^a-z]/g, '');
+  if (/^(e?mail|emailaddress|workemail)$/.test(n) || n.includes('email')) return 'email';
+  if (/^(name|fullname|contact|contactname)$/.test(n)) return 'name';
+  if (/^(country|countrycode|nation)$/.test(n)) return 'country';
+  if (/^(tags?|labels?)$/.test(n)) return 'tags';
+  return /@/.test(sample || '') && /^[^@\s]+@[^@\s]+$/.test(sample) ? 'email' : 'var';
+}
+const varKey = (s) => String(s).toLowerCase().trim().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'col';
+
+function importDialog() {
+  let rows = [];
+  let header = [];
+  let map = [];
+  const file = h('input', { type: 'file', accept: '.csv,.tsv,.txt,text/csv', onchange: act(async (e) => { const f = e.target.files[0]; if (f) { paste.value = await f.text(); load(); } }) });
+  const paste = h('textarea', { style: 'min-height:110px', placeholder: 'Or paste your list here. The first row should name the columns, for example: email,name,country' });
+  const source = h('input', { placeholder: 'e.g. Trade show list, March' });
+  const mapBox = h('div');
+  const out = h('div');
+  const actions = h('div', { class: 'row' });
+  const close = () => { dlg.close(); dlg.remove(); };
+  const OPTS = [['email', 'Email'], ['name', 'Name'], ['country', 'Country'], ['tags', 'Tags'], ['var', 'Other (use as {{variable}})'], ['skip', 'Ignore']];
+
+  function load() {
+    out.replaceChildren();
+    const all = parseCsv(paste.value);
+    if (!all.length) { rows = []; mapBox.replaceChildren(); actions.replaceChildren(); return; }
+    const hasHeader = !all[0].some((c) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.trim()));
+    header = hasHeader ? all[0].map((x) => x.trim()) : all[0].map((_, i) => `column ${i + 1}`);
+    rows = hasHeader ? all.slice(1) : all;
+    const used = new Set();
+    map = header.map((name, i) => { const g = guessColumn(name, rows[0]?.[i]); if (g !== 'var' && g !== 'skip' && used.has(g)) return 'var'; used.add(g); return g; });
+    drawMap();
+  }
+  const emailCol = () => map.indexOf('email');
+  function drawMap() {
+    fill(mapBox, h('p', { class: 'small muted' }, `${rows.length} rows found. Check what each column is.`),
+      h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, ['Column', 'Example', 'Use as'].map((x) => h('th', {}, x))),
+        header.map((name, i) => h('tr', {}, h('td', {}, name), h('td', { class: 'small muted' }, (rows[0]?.[i] || '').slice(0, 40)),
+          h('td', {}, h('select', { onchange: (e) => { map[i] = e.target.value; drawActions(); } }, OPTS.map(([v, l]) => h('option', { value: v, selected: v === map[i] }, l)))))))));
+    drawActions();
+  }
+  function build() {
+    const ci = emailCol();
+    return rows.map((r) => {
+      const o = { email: (r[ci] || '').trim(), vars: {} };
+      map.forEach((m, i) => {
+        const v = (r[i] || '').trim();
+        if (!v || i === ci) return;
+        if (m === 'name') o.name = v; else if (m === 'country') o.country = v;
+        else if (m === 'tags') o.tags = v.split(/[;,|]/).map((t) => t.trim()).filter(Boolean);
+        else if (m === 'var') o.vars[varKey(header[i])] = v;
+      });
+      if (!Object.keys(o.vars).length) delete o.vars;
+      return o;
+    });
+  }
+  const sum = (res, dry) => {
+    const line = (n, t, cls) => (n ? h('div', { class: `chk ${cls || ''}` }, h('b', { class: cls || 'muted' }, n), h('span', { class: 'muted' }, t)) : null);
+    return h('div', { class: 'box', role: 'status' },
+      h('b', { class: 'ok' }, dry ? `${res.ready} ready to import as prospects` : `${res.ready} prospects imported`),
+      line(res.already_prospects, 'already prospects (details are merged in)'), line(res.already_subscribers, 'already subscribers, so they stay subscribers'),
+      line(res.blocked, 'opted out or bounced before, skipped'), line(res.duplicates, 'repeated in this list, counted once'), line(res.invalid_count, 'not a valid email address', 'bad'),
+      res.invalid.length ? h('details', { class: 'small' }, h('summary', {}, 'Show the rows with problems'), res.invalid.map((x) => h('div', {}, `Row ${x.row}: ${x.email || '(empty)'} ${x.reason || ''}`))) : null);
+  };
+  async function run(dry) {
+    if (!source.value.trim()) throw new Error('Say where this list came from (the source).');
+    if (emailCol() < 0) throw new Error('Pick which column is the email address.');
+    const all = build();
+    const total = { ready: 0, already_subscribers: 0, already_prospects: 0, blocked: 0, invalid: [], invalid_count: 0, duplicates: 0 };
+    for (let i = 0; i < all.length; i += 1000) {
+      const r = await api('import_prospects', { project: state.project, source: source.value.trim(), rows: all.slice(i, i + 1000), dry_run: dry });
+      total.ready += r.ready ?? r.imported ?? 0;
+      for (const k of ['already_subscribers', 'already_prospects', 'blocked', 'duplicates']) total[k] += r[k] || 0;
+      total.invalid_count += r.invalid_count ?? (r.invalid || []).length;
+      for (const x of r.invalid || []) if (total.invalid.length < 50) total.invalid.push({ ...x, row: (x.row || 0) + i });
+      if (!dry) fill(out, h('p', { class: 'muted small' }, `Imported ${Math.min(i + 1000, all.length)} of ${all.length}...`));
+    }
+    fill(out, sum(total, dry));
+    return total;
+  }
+  function drawActions() {
+    const n = rows.length;
+    fill(actions,
+      h('button', { onclick: act(() => run(true)), disabled: !n }, 'Check the list'),
+      h('button', { class: 'primary', disabled: !n, onclick: act(async () => {
+        const t = await run(false);
+        toast(`${t.ready} prospects imported`);
+        route();
+      }) }, `Import ${n} rows`),
+      h('button', { onclick: close }, 'Cancel'));
+  }
+  const dlg = h('dialog', { style: 'width:min(760px,95vw)' }, h('h2', { style: 'margin-top:0' }, 'Import prospects'),
+    h('p', { class: 'small muted' }, 'Prospects are people who did not give you their email. They only ever get cold sequences, never newsletters or welcome emails. Addresses that opted out or bounced are skipped.'),
+    h('div', { class: 'row', style: 'margin-bottom:8px' }, file), paste,
+    h('div', { style: 'margin-top:8px' }, field('Where did you get this list? (required)', source)), mapBox, out, actions);
+  paste.addEventListener('input', load);
+  dlg.addEventListener('cancel', () => dlg.remove());
+  drawActions();
+  document.body.append(dlg); dlg.showModal();
+}
+
 // ---------- companies ----------
 const slugify = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
 const SLUG_OK = /^[a-z0-9-]+$/;
@@ -541,7 +777,7 @@ function welcome() {
   return h('div', { class: 'card welcome' },
     h('h1', {}, 'Welcome to Raven'),
     h('p', {}, 'Raven sends email for your companies: newsletters, sequences and one-off messages, driven from this dashboard or by AI agents.'),
-    h('p', {}, 'Start by adding a company. You will give it a name and a from address, then connect an email provider (Resend) so it can really send.'),
+    h('p', {}, 'Start by adding a company. You will give it a name and a from address, then connect a mailbox (SMTP) or Resend so it can really send.'),
     h('button', { class: 'primary', onclick: () => go('/company/new') }, 'Add your first company'));
 }
 
@@ -551,9 +787,9 @@ async function companiesPage() {
     const keyCell = h('td', {}, p.own_resend_key ? 'Its own Resend key' : h('span', { class: 'muted' }, 'Server key (checking)'));
     const domCell = h('td', {}, h('span', { class: 'muted small' }, 'checking...'));
     api('email_status', { project: p.slug }).then((st) => {
-      keyCell.replaceChildren(st.key_source === 'company' ? 'Its own Resend key' : st.key_source === 'server' ? 'The server key' : h('span', { class: 'warn' }, 'No key yet'));
-      fill(domCell, ...(st.domains.length ? st.domains.map((d) => h('div', {}, d.domain, ' ', pill(d.status))) : [h('span', { class: 'muted' }, '-')]),
-        st.send_mode !== 'resend' ? h('div', { class: 'small warn' }, 'log mode: nothing is sent') : null);
+      keyCell.replaceChildren(st.default_connection === 'smtp' && st.key_source === 'none' ? 'Not used (SMTP)' : st.key_source === 'company' ? 'Its own Resend key' : st.key_source === 'server' ? 'The server key' : h('span', { class: 'warn' }, 'No key yet'));
+      fill(domCell, ...((st.domains || []).length ? (st.domains || []).map((d) => h('div', {}, d.domain, ' ', pill(d.status))) : [h('span', { class: 'muted' }, '-')]),
+        !isLive(st.send_mode) ? h('div', { class: 'small warn' }, 'log mode: nothing is sent') : null);
     }).catch((e) => { domCell.replaceChildren(h('span', { class: 'bad small' }, e.message)); });
     return h('tr', {}, h('td', {}, h('a', { href: `#/company/${p.slug}` }, h('b', {}, p.name)), h('div', { class: 'small muted' }, p.slug)),
       h('td', {}, p.from_email), keyCell, domCell,
@@ -636,7 +872,7 @@ async function companyPage(arg, params) {
       h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Name', pname)), h('div', { class: 'grow' }, field(isNew ? 'Short name (slug), used in URLs and by agents' : 'Short name (slug), cannot be changed', slug))),
       h('div', { class: 'row' }, h('div', { class: 'grow' }, field('Default from address (on a domain you control)', from)), h('div', { class: 'grow' }, field('From name', fromName)), h('div', { class: 'grow' }, field('Reply-to', reply))),
       h('div', { class: 'row' }, h('b', { class: 'grow' }, 'More senders'), h('button', { class: 'small', onclick: () => { extra.push({ key: '', from_email: '', from_name: fromName.value, reply_to: '' }); drawExtra(); } }, '+ Add sender')),
-      h('p', { class: 'small muted' }, 'Other from addresses, for example on a second domain. Each campaign picks its sender. Every domain must be verified in Resend.'),
+      h('p', { class: 'small muted' }, 'Other from addresses, for example on a second domain. Each campaign picks its sender. Domains of senders that go through Resend must be verified in Resend.'),
       extraBox,
       field('Footer (postal address; required by law in marketing email)', footer),
       field('Test recipients (keys without send rights may only send tests to these; comma separated)', testers),
@@ -647,9 +883,17 @@ async function companyPage(arg, params) {
 
 // ---------- email connection ----------
 async function emailSection(p, box) {
-  const draw = (st, warnings = []) => box.replaceChildren(emailView(p, st, warnings, draw));
-  box.replaceChildren(h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Email connection'), h('p', { class: 'muted' }, 'Checking with Resend...')));
-  try { draw(await api('email_status', { project: p.slug })); } catch (e) {
+  let mbs = [];
+  const title = h('h2', { style: 'margin-top:0' }, 'Email connection');
+  const draw = (st, warnings = []) => box.replaceChildren(emailView(p, st, mbs, warnings, draw, reload));
+  async function reload() {
+    const [st, list] = await Promise.all([api('email_status', { project: p.slug }), api('list_mailboxes', { project: p.slug }).then(asList('mailboxes')).catch(() => null)]);
+    mbs = list || st.mailboxes || [];
+    await loadProjects();
+    draw(st);
+  }
+  box.replaceChildren(h('div', { class: 'card' }, title, h('p', { class: 'muted' }, 'Checking...')));
+  try { await reload(); } catch (e) {
     box.replaceChildren(h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Email connection'), h('p', { class: 'bad' }, e.message), h('button', { onclick: () => emailSection(p, box) }, 'Try again')));
   }
 }
@@ -660,7 +904,102 @@ function stepCard(n, done, title, ...body) {
     h('div', { class: 'body' }, h('div', { class: 'title' }, title, ' ', h('span', { class: `small ${done ? 'ok' : 'muted'}` }, done ? 'done' : 'not done yet')), ...body));
 }
 
-function emailView(p, st, warnings, draw) {
+
+const MAIL_PRESETS = { google: { smtp_host: 'smtp.gmail.com', smtp_port: '465', imap_host: 'imap.gmail.com', imap_port: '993' }, other: { smtp_host: '', smtp_port: '587', imap_host: '', imap_port: '993' } };
+const checkRow = (c) => h('div', { class: 'chk' }, h('b', { class: c.level === 'ok' ? 'ok' : c.level === 'bad' ? 'bad' : 'warn' }, c.level === 'ok' ? '✓' : c.level === 'bad' ? '✕' : '!'), h('span', {}, c.label || c.key), h('span', { class: c.level === 'ok' ? 'muted' : c.level === 'bad' ? 'bad' : 'warn' }, c.detail));
+const checksBox = (r) => h('div', { class: 'box', role: 'status' }, h('b', { class: r.ok ? 'ok' : 'bad' }, r.ok ? 'Mailbox works' : 'This did not work. Nothing was saved.'), (r.checks || []).map(checkRow));
+
+// Form to connect or edit a mailbox. Save only after a passing test of exactly what is in the form.
+function mailboxForm(p, existing, done, cancel) {
+  const e = existing || {};
+  const prov = h('select', {}, [['google', 'Google Workspace or Gmail'], ['other', 'Other SMTP']].map(([v, l]) => h('option', { value: v, selected: v === (e.provider || 'google') }, l)));
+  const inp = (v, ph, extra = {}) => h('input', { value: v ?? '', placeholder: ph || '', autocomplete: 'off', ...extra });
+  const fromName = inp(e.from_name, 'Jo at Acme');
+  const email = inp(e.email, 'jo@acme.com', { type: 'email' });
+  const pw = h('input', { type: 'password', autocomplete: 'new-password', placeholder: existing ? 'Leave empty to keep the saved password' : '', value: '' });
+  const pre = MAIL_PRESETS[e.provider || 'google'];
+  const sh = inp(e.smtp_host ?? pre.smtp_host, 'smtp.example.com'), sp = inp(e.smtp_port ?? pre.smtp_port, '465', { inputmode: 'numeric' });
+  const ih = inp(e.imap_host ?? pre.imap_host, 'imap.example.com'), ip = inp(e.imap_port ?? pre.imap_port, '993', { inputmode: 'numeric' });
+  const replyTo = inp(e.reply_to, 'Optional, if replies should go elsewhere');
+  const cold = h('input', { type: 'checkbox', checked: !!e.cold });
+  const agree = h('input', { type: 'checkbox', checked: !!e.cold }); // already accepted when it was turned on
+  const dflt = h('input', { type: 'checkbox' });
+  const sec = (port, imap) => (String(port) === (imap ? '993' : '465') ? 'TLS' : 'STARTTLS');
+  const secS = h('span', { class: 'small muted' }), secI = h('span', { class: 'small muted' });
+  const pwLabel = h('span', {});
+  const result = h('div'), saveRow = h('div', { class: 'row', style: 'margin-top:8px' });
+  let tested = null; // { ok, key }
+  const payload = () => ({ project: p.slug, mailbox_id: e.id, provider: prov.value, email: email.value.trim(), from_name: fromName.value.trim(), reply_to: replyTo.value.trim(), // empty clears a saved value
+   
+    username: e.username && e.username !== e.email ? e.username : undefined, password: pw.value || undefined, smtp_host: sh.value.trim(), smtp_port: Number(sp.value), imap_host: ih.value.trim() || null, imap_port: ih.value.trim() ? Number(ip.value) : null, cold: cold.checked });
+  const key = () => JSON.stringify([payload(), agree.checked && false]);
+  function sync() {
+    fill(secS, sp.value ? `Security: ${sec(sp.value)}` : ''); fill(secI, ih.value ? `Security: ${sec(ip.value, true)}` : '');
+    fill(pwLabel, prov.value === 'google' ? 'App password (16 characters, from your Google account)' : 'Password');
+    drawSave();
+  }
+  function stale() { if (tested) { tested = null; result.replaceChildren(); } sync(); }
+  function sameDomain(r) { return (r.checks || []).find((c) => c.key === 'domain' && c.level === 'warn'); }
+  function drawSave() {
+    const ok = tested?.ok && (!cold.checked || agree.checked);
+    fill(saveRow,
+      cold.checked && tested?.ok ? h('label', { class: 'c row small', style: 'flex-basis:100%' }, agree, 'I am responsible for who I email and for following the law in their country.') : null,
+      !existing ? h('label', { class: 'row small' }, dflt, 'Use this as the default sender for this company') : null,
+      h('button', { class: 'primary', disabled: !ok, onclick: act(async () => {
+        const body = { ...payload(), accept_responsibility: cold.checked ? agree.checked : undefined, make_default: dflt.checked || undefined };
+        await api('connect_mailbox', body);
+        pw.value = '';
+        toast('Mailbox saved');
+        await done();
+      }) }, 'Save mailbox'));
+  }
+  const test = h('button', { class: 'primary', onclick: act(async () => {
+    const b = payload();
+    if (!b.email || !b.smtp_host || !b.smtp_port) throw new Error('Fill in the address and the SMTP server first.');
+    if (!existing && !b.password) throw new Error('Enter the password first.');
+    if (cold.checked && !b.imap_host) throw new Error('Cold email needs the IMAP server too, so Raven can see replies.');
+    if (existing && !b.password && (b.smtp_host !== e.smtp_host || (b.imap_host || '') !== (e.imap_host || '') || b.email !== e.email)) throw new Error('You changed the server or address, so enter the password again.');
+    fill(result, h('div', { class: 'box', role: 'status' }, `Testing ${b.smtp_host}${b.imap_host ? ` and ${b.imap_host}` : ''}. This sends one email from the mailbox to itself and can take up to a minute...`));
+    try {
+      const r = await api('test_mailbox', b);
+      const ok = r.ok !== false && !(r.checks || []).some((c) => c.level === 'bad');
+      tested = { ok };
+      fill(result, checksBox({ ...r, ok }));
+    } catch (err) { tested = null; fill(result, h('div', { class: 'box bad', role: 'status' }, err.message, h('div', { class: 'small muted' }, 'Nothing was saved.'))); }
+    drawSave();
+  }) }, 'Test connection');
+  prov.addEventListener('change', () => { const pr = MAIL_PRESETS[prov.value]; sh.value = pr.smtp_host; sp.value = pr.smtp_port; ih.value = pr.imap_host; ip.value = pr.imap_port; stale(); });
+  for (const el of [fromName, email, pw, sh, sp, ih, ip, replyTo, cold]) el.addEventListener(el === cold ? 'change' : 'input', () => { if (el === cold) { agree.checked = !!e.cold && cold.checked; } stale(); });
+  agree.addEventListener('change', drawSave);
+  sync();
+  return h('div', { class: 'box' },
+    h('div', { class: 'row' }, h('b', { class: 'grow' }, existing ? `Edit ${e.email}` : 'Connect a mailbox'), h('button', { onclick: cancel }, 'Cancel')),
+    h('div', { class: 'grid h' }, field('Provider', prov), field('From name', fromName), field('Email address', email), h('label', { class: 'f' }, pwLabel, pw), field('Reply-to (optional)', replyTo)),
+    h('div', { class: 'grid' }, field('SMTP server (sending)', sh), field('Port', sp), h('div', { class: 'f' }, h('span', {}, ' '), secS), field('IMAP server (replies and bounces)', ih), field('Port', ip), h('div', { class: 'f' }, h('span', {}, ' '), secI)),
+    h('label', { class: 'c row small' }, cold, 'Also use this mailbox for cold email (people who never gave you their email). Needs IMAP.'),
+    h('p', { class: 'small muted' }, 'The password is encrypted and never shown again. The test sends one email from this mailbox to itself. If the test cannot connect, your hosting company may block outgoing email ports: try 465 or 587.'),
+    test, result, saveRow);
+}
+
+function mailboxCard(p, m, st, reload, edit) {
+  const out = h('div');
+  const isDefault = m.is_default || m.default || st.default_mailbox_id === m.id;
+  return h('div', { class: 'box' },
+    h('div', { class: 'row' }, h('b', {}, m.email), pill('SMTP'), pill(m.status === 'error' ? 'error' : 'connected'), m.cold ? h('span', { class: 'pill prospect' }, 'cold email') : null, isDefault ? h('span', { class: 'pill' }, 'default') : null,
+      h('span', { class: 'grow' }), h('span', { class: 'small muted' }, m.cold ? 'Normal and cold email' : 'Normal email')),
+    h('div', { class: 'small', style: 'margin-top:4px' }, [m.from_name, `${m.smtp_host || ''}${m.imap_host ? `, replies over ${m.imap_host}` : ', no IMAP (delivered and replies cannot be seen)'}`].filter(Boolean).join('. '),
+      m.cold && m.cold_limit ? `. Cold email in the last 24 hours: ${m.cold_limit.sent_24h} of ${m.cold_limit.cap} allowed.` : ''),
+    m.status === 'error' || m.last_error ? h('div', { class: m.status === 'error' ? 'small bad' : 'small warn' }, m.last_error || 'Sign-in failed.') : null,
+    h('div', { class: 'row', style: 'margin-top:8px' },
+      h('button', { class: 'small', onclick: () => edit(m) }, 'Edit'),
+      h('button', { class: 'small', onclick: act(async () => { fill(out, h('div', { class: 'box' }, 'Testing... this can take up to a minute.')); const r = await api('test_mailbox', { project: p.slug, mailbox_id: m.id }); fill(out, checksBox(r)); await reload(true); }) }, 'Test'),
+      !isDefault ? h('button', { class: 'small', onclick: act(async () => { await api('set_default_connection', { project: p.slug, mailbox_id: m.id }); toast('Now the default'); await reload(); }) }, 'Make default') : null,
+      h('button', { class: 'small danger', onclick: confirmDo(`Remove ${m.email}? Campaigns that use it must be changed first.`, async () => { await api('remove_mailbox', { project: p.slug, mailbox_id: m.id }); toast('Removed'); await reload(); }) }, 'Remove')),
+    out);
+}
+
+function emailView(p, st, mbs, warnings, draw, reload) {
+  const viaSmtp = st.default_connection === 'smtp';
   const own = st.key_source === 'company';
   const hasKey = st.key_source !== 'none';
   const run = (op, extra = {}) => act(async () => { const r = await api(op, { project: p.slug, ...extra }); draw(r, r.warnings || []); });
@@ -674,7 +1013,8 @@ function emailView(p, st, warnings, draw) {
     draw(r, r.warnings || []);
   }) }, own ? 'Replace key' : 'Connect');
 
-  const keyStep = stepCard(1, hasKey, 'Resend API key',
+  const resendBox = (...body) => h('div', { class: 'box' }, h('div', { class: 'row' }, h('b', {}, 'Resend'), pill(hasKey ? 'connected' : 'not connected'), h('span', { class: 'grow' }), h('span', { class: 'small muted' }, 'Normal email only, optional')), ...body);
+  const keyStep = resendBox(
     h('p', { class: 'small muted' }, 'Raven sends through Resend. Create an API key at ', h('a', { href: 'https://resend.com/api-keys', target: '_blank', rel: 'noopener' }, 'resend.com/api-keys'),
       ' and choose "Full access" so Raven can set up your domains and delivery stats. A "Sending access" key can send but nothing more.'),
     h('p', {}, own ? h('span', {}, 'Using ', h('b', {}, 'its own key'), ' (saved, never shown again).')
@@ -686,7 +1026,17 @@ function emailView(p, st, warnings, draw) {
     h('details', { class: 'small', style: 'margin-top:8px' }, h('summary', { class: 'muted' }, 'I already created the delivery webhook in Resend'),
       h('div', { style: 'margin-top:6px' }, 'Paste its signing secret here before you press Connect.', secretInput)));
 
-  const domainCards = st.domains.map((d) => {
+  const mailForm = h('div');
+  const showForm = (m) => fill(mailForm, mailboxForm(p, m, async () => { mailForm.replaceChildren(); await reload(); }, () => mailForm.replaceChildren()));
+  const connStep = stepCard(1, hasKey || mbs.length > 0, 'Connections',
+    h('p', { class: 'small muted' }, 'Connect Resend, SMTP or both. Each campaign picks one, and an email never switches to the other if the first fails.'),
+    viaSmtp && !hasKey ? h('details', {}, h('summary', { class: 'muted small' }, 'Resend (optional)'), keyStep) : keyStep,
+    mbs.map((m) => mailboxCard(p, m, st, reload, showForm)),
+    mailForm,
+    h('div', { style: 'margin-top:10px' }, h('button', { onclick: () => showForm() }, '+ Connect SMTP')),
+    viaSmtp && hasKey ? h('div', { style: 'margin-top:8px' }, h('button', { class: 'small', onclick: act(async () => { await api('set_default_connection', { project: p.slug, mailbox_id: null }); toast('Resend is the default again'); await reload(); }) }, 'Use Resend as the default')) : null);
+
+  const domainCards = (st.domains || []).map((d) => {
     const ok = d.status === 'verified';
     const canSend = d.ready && !ok;
     return h('div', { class: 'domain' },
@@ -701,27 +1051,28 @@ function emailView(p, st, warnings, draw) {
             h('td', {}, h('div', { class: 'cell' }, h('code', {}, r.value), copyBtn(r.value))),
             h('td', {}, r.priority ?? ''), h('td', {}, pill(r.status))))))) : null);
   });
-  const domainsDone = st.domains.length > 0 && st.domains.every((d) => d.ready);
+  const showResend = !(viaSmtp && !hasKey);
+  const domainsDone = (st.domains || []).length > 0 && st.domains.every((d) => d.ready);
   const domStep = stepCard(2, domainsDone, 'Sending domains',
     !hasKey ? h('p', { class: 'small muted' }, 'Connect a key first.') : null,
     h('p', { class: 'small muted' }, 'Email only reaches inboxes when the domain of each from address is verified with DNS records. The domains come from this company\'s from addresses.'),
     domainCards);
 
-  const hookStep = stepCard(3, st.webhook.on, 'Delivery stats webhook',
-    h('p', {}, st.webhook.on ? 'On. Delivered, opened, clicked and bounced events reach Raven.' : 'Off. Raven cannot see opens, clicks or bounces.'),
-    h('div', { class: 'row small' }, 'Address: ', h('code', {}, st.webhook.url), copyBtn(st.webhook.url)),
-    st.webhook.on ? null : h('p', { class: 'small muted' }, 'To turn it on: with a Full access key and Raven running on a public https address (set RAVEN_DOMAIN or RAVEN_BASE_URL), connect the key again in step 1 and Raven creates the webhook itself. Otherwise add a webhook in Resend for the address above, then paste its signing secret under "I already created the delivery webhook" in step 1 and connect again.'));
+  const hookStep = stepCard(3, st.webhook?.on, 'Delivery stats webhook',
+    h('p', {}, st.webhook?.on ? 'On. Delivered, opened, clicked and bounced events reach Raven.' : 'Off. Raven cannot see opens, clicks or bounces.'),
+    h('div', { class: 'row small' }, 'Address: ', h('code', {}, st.webhook?.url), copyBtn(st.webhook?.url)),
+    st.webhook?.on ? null : h('p', { class: 'small muted' }, 'To turn it on: with a Full access key and Raven running on a public https address (set RAVEN_DOMAIN or RAVEN_BASE_URL), connect the key again in step 1 and Raven creates the webhook itself. Otherwise add a webhook in Resend for the address above, then paste its signing secret under "I already created the delivery webhook" in step 1 and connect again.'));
 
-  const testStep = stepCard(4, false, 'Send a test',
+  const testStep = stepCard(showResend ? 4 : 2, false, 'Send a test',
     h('p', { class: 'small muted' }, 'Open an email, then use Send test to send it to one of your test recipients.'),
     h('a', { class: 'btn', href: '#/emails', onclick: () => { state.project = p.slug; localStorage.setItem('raven.project', p.slug); } }, 'Go to Emails'));
 
   return h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Email connection'),
-    st.send_mode !== 'resend' ? h('div', { class: 'banner warn' }, h('b', {}, 'Log mode: nothing is really sent. '), 'Raven only records emails in the send log. To send for real, set RAVEN_SEND_MODE=resend on the server and restart it.') : null,
+    !isLive(st.send_mode) ? h('div', { class: 'banner warn' }, h('b', {}, 'Log mode: nothing is really sent. '), 'Raven only records emails in the send log. To send for real, set RAVEN_SEND_MODE=live on the server and restart it. Testing a mailbox here still connects for real.') : null,
     st.can_send ? h('p', { class: 'ok' }, '✓ Ready to send.') : null,
     warnings.map((w) => h('div', { class: 'banner warn' }, w)),
-    st.next_steps.length ? h('div', { class: 'banner' }, h('b', {}, 'Next: '), h('ul', {}, st.next_steps.map((x) => h('li', {}, x)))) : null,
-    h('div', { class: 'stepcards' }, keyStep, domStep, hookStep, testStep));
+    (st.next_steps || []).length ? h('div', { class: 'banner' }, h('b', {}, 'Next: '), h('ul', {}, st.next_steps.map((x) => h('li', {}, x)))) : null,
+    h('div', { class: 'stepcards' }, connStep, showResend ? domStep : null, showResend ? hookStep : null, testStep));
 }
 
 // ---------- settings ----------
@@ -756,6 +1107,10 @@ async function loadProjects() {
   if (!state.projects.some((p) => p.slug === state.project)) state.project = state.projects[0]?.slug || '';
 }
 
+async function refreshReplyCount() {
+  try { state.newReplies = (await api('list_replies', { project: state.project, status: 'new', limit: 1 })).new_count || 0; } catch { state.newReplies = 0; }
+}
+
 async function route() {
   const [path, qs] = location.hash.slice(2).split('?');
   const params = new URLSearchParams(qs || '');
@@ -763,6 +1118,7 @@ async function route() {
   const needsProject = page && !['settings', 'companies', 'company'].includes(page);
   try {
     if (needsProject && !state.project) return shell('companies', welcome());
+    if (state.project && page !== 'replies') await refreshReplyCount();
     const content =
       page === 'contacts' ? await contacts(params)
       : page === 'contact' ? await contactPage(decodeURIComponent(arg))
@@ -770,6 +1126,7 @@ async function route() {
       : page === 'email' ? await emailEditor(arg)
       : page === 'campaigns' ? await campaigns()
       : page === 'campaign' ? await campaignPage(arg)
+      : page === 'replies' ? await repliesPage()
       : page === 'triggers' ? await triggersPage()
       : page === 'log' ? await logPage(params)
       : page === 'companies' ? await companiesPage()

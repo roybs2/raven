@@ -131,6 +131,57 @@ CREATE TABLE IF NOT EXISTS webhook_events (
   message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   created_at TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS mailboxes (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id),
+  email TEXT NOT NULL,
+  from_name TEXT NOT NULL DEFAULT '',
+  reply_to TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT 'other',
+  username TEXT NOT NULL,
+  password TEXT NOT NULL, -- sealed (crypto.ts), never returned
+  smtp_host TEXT NOT NULL,
+  smtp_port INTEGER NOT NULL,
+  imap_host TEXT,
+  imap_port INTEGER,
+  cold INTEGER NOT NULL DEFAULT 0,
+  cold_accepted_by TEXT,
+  cold_accepted_at TEXT,
+  status TEXT NOT NULL DEFAULT 'ok',
+  last_error TEXT,
+  imap_uidvalidity TEXT,
+  imap_last_uid INTEGER,
+  last_checked_at TEXT,
+  next_cold_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(project_id, email)
+);
+CREATE TABLE IF NOT EXISTS replies (
+  id INTEGER PRIMARY KEY,
+  project_id INTEGER NOT NULL REFERENCES projects(id),
+  mailbox_id INTEGER NOT NULL REFERENCES mailboxes(id) ON DELETE CASCADE,
+  contact_id INTEGER NOT NULL REFERENCES contacts(id) ON DELETE CASCADE,
+  message_id INTEGER REFERENCES messages(id) ON DELETE SET NULL,
+  campaign_id INTEGER REFERENCES campaigns(id) ON DELETE SET NULL,
+  kind TEXT NOT NULL DEFAULT 'reply',
+  from_email TEXT NOT NULL,
+  subject TEXT NOT NULL DEFAULT '',
+  text TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'new',
+  rfc_message_id TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  UNIQUE(mailbox_id, rfc_message_id)
+);
+-- People who opted out, bounced or complained and were then deleted. Only a hash is kept, so a later import cannot email them again.
+CREATE TABLE IF NOT EXISTS suppressed (
+  project_id INTEGER NOT NULL REFERENCES projects(id),
+  email_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (project_id, email_hash)
+);
+CREATE INDEX IF NOT EXISTS replies_project ON replies(project_id, status);
 CREATE TABLE IF NOT EXISTS api_keys (
   id INTEGER PRIMARY KEY,
   name TEXT NOT NULL,
@@ -181,12 +232,28 @@ const ADDED: [table: string, column: string, def: string][] = [
   ['projects', 'resend_key', 'TEXT'],
   ['projects', 'webhook_id', 'TEXT'],
   ['projects', 'webhook_secret', 'TEXT'],
+  // SMTP mailboxes, prospects and cold sequences.
+  ['projects', 'default_mailbox_id', 'INTEGER'],
+  ['contacts', 'kind', "TEXT NOT NULL DEFAULT 'subscriber'"],
+  ['contacts', 'source', "TEXT NOT NULL DEFAULT ''"],
+  ['contacts', 'country', "TEXT NOT NULL DEFAULT ''"],
+  ['campaigns', 'channel', "TEXT NOT NULL DEFAULT 'normal'"],
+  ['campaigns', 'tracking', 'TEXT'], // JSON; NULL on rows made before tracking existed
+  ['messages', 'mailbox_id', 'INTEGER'],
+  ['messages', 'rfc_message_id', 'TEXT'],
+  ['messages', 'in_reply_to', 'TEXT'],
+  ['messages', 'tracking', 'TEXT'], // JSON {opens, clicks} the message was sent with
+  ['messages', 'smtp_started_at', 'TEXT'], // set just before an SMTP send: a queued message with this set may already have gone out
+  ['messages', 'replied_at', 'TEXT'],
+  ['messages', 'channel', "TEXT NOT NULL DEFAULT 'normal'"],
 ];
 function migrate(d: DatabaseSync) {
   for (const [table, column, def] of ADDED) {
     const cols = d.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
     if (!cols.some((c) => c.name === column)) d.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
   }
+  // Indexes on added columns can only be made after the columns exist.
+  d.exec('CREATE INDEX IF NOT EXISTS messages_rfc ON messages(rfc_message_id); CREATE INDEX IF NOT EXISTS messages_mailbox ON messages(mailbox_id, channel, sent_at);');
 }
 
 export function getDb(): DatabaseSync {

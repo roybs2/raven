@@ -10,6 +10,8 @@ export interface RenderInput {
   project: { name: string; footer: string };
   unsubscribeUrl: string;
   files?: { filename: string; url: string }[];
+  /** Cold email: plain paragraphs, then the footer and unsubscribe link as small lines. No layout or styling. */
+  simple?: boolean;
 }
 
 export interface Rendered {
@@ -122,6 +124,12 @@ export function render(input: RenderInput): Rendered {
   const footerHtml = [footer && escapeHtml(footer).replace(/\n/g, '<br>'), `<a href="${escapeHtml(input.unsubscribeUrl)}" style="color:#6b7280">Unsubscribe</a>`]
     .filter(Boolean)
     .join('<br>');
+  if (input.simple) {
+    const small = `<p style="font-size:12px;color:#6b7280">${footerHtml}</p>`;
+    const body = input.format === 'html' && /<\/body>/i.test(inner) ? inner.replace(/<\/body>/i, `${small}</body>`) : `${inner}\n${small}`;
+    text = `${text.trim()}\n\n--\n${footer ? footer + '\n' : ''}Unsubscribe: ${input.unsubscribeUrl}\n`;
+    return { subject, html: body, text, missing: [...missing] };
+  }
   const html = input.format === 'html' && /<html[\s>]/i.test(inner) ? inner.replace(/<\/body>/i, `<div style="font-size:12px;color:#6b7280;margin-top:24px">${footerHtml}</div></body>`) : layout(inner, footerHtml);
   text = `${text.trim()}\n\n--\n${footer ? footer + '\n' : ''}Unsubscribe: ${input.unsubscribeUrl}\n`;
 

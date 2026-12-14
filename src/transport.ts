@@ -1,8 +1,12 @@
 import { config } from './config.ts';
+import { sendSmtp, type MailboxConfig } from './mailbox.ts';
 
 export interface OutgoingEmail {
   messageId: number;
-  apiKey: string; // the company's Resend key, or the server's
+  apiKey: string; // the company's Resend key, or the server's (empty for a mailbox message)
+  mailbox?: MailboxConfig; // set = this message goes out by SMTP through this mailbox, and never by Resend
+  rfcMessageId?: string;
+  inReplyTo?: string | null;
   from: string;
   to: string;
   replyTo?: string;
@@ -15,7 +19,7 @@ export interface OutgoingEmail {
 
 export type SendResult =
   | { ok: true; providerId: string }
-  | { ok: false; retry: boolean; error: string };
+  | { ok: false; retry: boolean; error: string; mailboxDown?: boolean; bounced?: boolean };
 
 export type Transport = (email: OutgoingEmail) => Promise<SendResult>;
 
@@ -55,7 +59,18 @@ const resendTransport: Transport = async (email) => {
   return { ok: false, retry, error: `resend ${res.status}: ${body.message || body.name || res.statusText}` };
 };
 
+const smtpTransport: Transport = async (email) => {
+  const mb = email.mailbox!;
+  return sendSmtp(mb, {
+    from: email.from, to: email.to, replyTo: email.replyTo, subject: email.subject, html: email.html, text: email.text,
+    headers: email.headers, attachments: email.attachments, rfcMessageId: email.rfcMessageId ?? '', inReplyTo: email.inReplyTo ?? null,
+  });
+};
+
+// A message with a mailbox goes by SMTP and nothing else; one without goes by Resend. There is no fallback either way.
+const liveTransport: Transport = (email) => (email.mailbox ? smtpTransport(email) : resendTransport(email));
+
 let override: Transport | undefined;
 /** Tests swap the transport here. */
 export const setTransport = (t: Transport | undefined) => { override = t; };
-export const transport = (): Transport => override ?? (config.sendMode === 'resend' ? resendTransport : logTransport);
+export const transport = (): Transport => override ?? (config.live ? liveTransport : logTransport);
