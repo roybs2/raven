@@ -366,3 +366,24 @@ test('uploaded HTML is served as an attachment; PDFs and images stay inline', as
   const png = await get(await up('a.png', 'image/png', 'png'));
   assert.match(png.headers.get('content-disposition')!, /^inline/);
 });
+
+test('a domain whose tracking or fallback record is missing can still send', async () => {
+  const { domainReady } = await import('../src/connect.ts');
+  const r = (record: string, type: string, status: string) => ({ record, type, status, name: 'x', value: 'y' });
+  const dkim = r('DKIM', 'TXT', 'verified');
+  assert.equal(domainReady({ status: 'verified' }), true);
+  assert.equal(domainReady({ status: 'partially_failed', records: [dkim, r('SPF', 'CNAME', 'verified'), r('Tracking', 'CNAME', 'failed')] }), true);
+  assert.equal(domainReady({ status: 'partially_verified', records: [dkim, r('SPF', 'CNAME', 'verified'), r('SPF', 'CNAME', 'pending')] }), true);
+  assert.equal(domainReady({ status: 'partially_verified', records: [dkim, r('SPF', 'TXT', 'verified'), r('SPF', 'MX', 'pending')] }), false);
+  assert.equal(domainReady({ status: 'partially_failed', records: [r('DKIM', 'TXT', 'failed'), r('SPF', 'CNAME', 'verified')] }), false);
+  assert.equal(domainReady({ status: 'partially_verified', records: [] }), false);
+  assert.equal(domainReady({ status: 'pending', records: [dkim, r('SPF', 'CNAME', 'verified')] }), false);
+});
+
+test('public URL: RAVEN_BASE_URL wins, then RAVEN_DOMAIN, then localhost', async () => {
+  const { baseUrlFrom } = await import('../src/config.ts');
+  assert.equal(baseUrlFrom({}), 'http://localhost:8787');
+  assert.equal(baseUrlFrom({ PORT: '9000' }), 'http://localhost:9000');
+  assert.equal(baseUrlFrom({ RAVEN_DOMAIN: 'raven.example.com' }), 'https://raven.example.com');
+  assert.equal(baseUrlFrom({ RAVEN_DOMAIN: 'raven.example.com', RAVEN_BASE_URL: 'https://mail.example.com/' }), 'https://mail.example.com');
+});

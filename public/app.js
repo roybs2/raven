@@ -13,9 +13,12 @@ function h(tag, attrs, ...kids) {
     else if (k === 'html') el.innerHTML = v;
     else el.setAttribute(k, v === true ? '' : v);
   }
-  for (const kid of kids.flat(Infinity)) if (kid != null && kid !== false) el.append(kid instanceof Node ? kid : String(kid));
+  el.append(...shown(kids));
   return el;
 }
+// Leaves out null and false, which the browser's own append / replaceChildren would print as text.
+function shown(kids) { return kids.flat(Infinity).filter((k) => k != null && k !== false).map((k) => (k instanceof Node ? k : String(k))); }
+function fill(el, ...kids) { el.replaceChildren(...shown(kids)); }
 async function api(op, input = {}) {
   const res = await fetch(`/api/${op}`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-raven': '1' }, body: JSON.stringify(input) });
   const body = await res.json().catch(() => ({ ok: false, error: res.statusText }));
@@ -381,7 +384,7 @@ async function campaignPage(id) {
     h('h2', { style: 'margin-top:0' }, 'Preview for a sample contact'),
     h('div', { class: 'row' }, sample.email, sample.tags, h('button', { onclick: act(async () => {
       const p = await api('preview_campaign', { campaign_id: c.id, contact_email: sample.email.value || undefined, tags: splitList(sample.tags.value) });
-      sample.out.replaceChildren(
+      fill(sample.out,
         p.would_exit_immediately ? h('p', { class: 'warn' }, 'This contact matches "stop sending when": nothing would go out.') : null,
         h('table', {}, h('tr', {}, ['Step', 'What happens', 'Subject'].map((x) => h('th', {}, x))), p.steps.map((st, i) => h('tr', {},
           h('td', {}, i + 1),
@@ -465,7 +468,7 @@ async function previewDialog(emailId, from) {
   async function load() {
     const p = await api('preview_email', { email_id: emailId, contact_email: asContact.value || undefined });
     frame.srcdoc = p.html; textView.textContent = p.text;
-    info.replaceChildren(from ? h('div', {}, h('span', { class: 'muted' }, 'From: '), from) : null, h('div', {}, h('span', { class: 'muted' }, 'Subject: '), h('b', {}, p.subject)),
+    fill(info, from ? h('div', {}, h('span', { class: 'muted' }, 'From: '), from) : null, h('div', {}, h('span', { class: 'muted' }, 'Subject: '), h('b', {}, p.subject)),
       p.missing_vars.length ? h('div', { class: 'warn' }, `Held for contacts missing: ${p.missing_vars.join(', ')}`) : h('div', { class: 'muted' }, 'All variables filled.'));
   }
   const dlg = h('dialog', { style: 'width:min(760px,95vw)' },
@@ -549,7 +552,7 @@ async function companiesPage() {
     const domCell = h('td', {}, h('span', { class: 'muted small' }, 'checking...'));
     api('email_status', { project: p.slug }).then((st) => {
       keyCell.replaceChildren(st.key_source === 'company' ? 'Its own Resend key' : st.key_source === 'server' ? 'The server key' : h('span', { class: 'warn' }, 'No key yet'));
-      domCell.replaceChildren(...(st.domains.length ? st.domains.map((d) => h('div', {}, d.domain, ' ', pill(d.status))) : [h('span', { class: 'muted' }, '-')]),
+      fill(domCell, ...(st.domains.length ? st.domains.map((d) => h('div', {}, d.domain, ' ', pill(d.status))) : [h('span', { class: 'muted' }, '-')]),
         st.send_mode !== 'resend' ? h('div', { class: 'small warn' }, 'log mode: nothing is sent') : null);
     }).catch((e) => { domCell.replaceChildren(h('span', { class: 'bad small' }, e.message)); });
     return h('tr', {}, h('td', {}, h('a', { href: `#/company/${p.slug}` }, h('b', {}, p.name)), h('div', { class: 'small muted' }, p.slug)),
@@ -685,19 +688,20 @@ function emailView(p, st, warnings, draw) {
 
   const domainCards = st.domains.map((d) => {
     const ok = d.status === 'verified';
+    const canSend = d.ready && !ok;
     return h('div', { class: 'domain' },
       h('div', { class: 'row' }, h('b', {}, d.domain), pill(d.status), h('span', { class: 'small muted grow' }, `for ${d.senders.join(', ')}`),
         d.status === 'not_added' ? h('button', { class: 'primary small', onclick: run('add_domain', { domain: d.domain }) }, 'Add domain') : null,
         hasKey && d.status !== 'not_added' && !ok ? h('button', { class: 'small', onclick: run('verify_domain', { domain: d.domain }) }, 'Check DNS now') : null),
       d.records.length ? h('div', {},
-        h('p', { class: 'small muted' }, ok ? 'DNS records (all in place):' : 'Add these records at the company that hosts your DNS (where you bought the domain). It can take minutes to hours to be seen.'),
+        h('p', { class: 'small muted' }, ok ? 'DNS records (all in place):' : canSend ? 'This domain can send. The record below that is not verified is optional; add it to finish the setup.' : 'Add these records at the company that hosts your DNS (where you bought the domain). It can take minutes to hours to be seen.'),
         h('div', { class: 'scroll' }, h('table', { class: 'dns' }, h('tr', {}, ['Type', 'Name', 'Value', 'Priority', 'Status'].map((x) => h('th', {}, x))),
           d.records.map((r) => h('tr', {}, h('td', {}, r.type),
             h('td', {}, h('div', { class: 'cell' }, h('code', {}, r.name), copyBtn(r.name))),
             h('td', {}, h('div', { class: 'cell' }, h('code', {}, r.value), copyBtn(r.value))),
             h('td', {}, r.priority ?? ''), h('td', {}, pill(r.status))))))) : null);
   });
-  const domainsDone = st.domains.length > 0 && st.domains.every((d) => d.status === 'verified');
+  const domainsDone = st.domains.length > 0 && st.domains.every((d) => d.ready);
   const domStep = stepCard(2, domainsDone, 'Sending domains',
     !hasKey ? h('p', { class: 'small muted' }, 'Connect a key first.') : null,
     h('p', { class: 'small muted' }, 'Email only reaches inboxes when the domain of each from address is verified with DNS records. The domains come from this company\'s from addresses.'),
@@ -706,7 +710,7 @@ function emailView(p, st, warnings, draw) {
   const hookStep = stepCard(3, st.webhook.on, 'Delivery stats webhook',
     h('p', {}, st.webhook.on ? 'On. Delivered, opened, clicked and bounced events reach Raven.' : 'Off. Raven cannot see opens, clicks or bounces.'),
     h('div', { class: 'row small' }, 'Address: ', h('code', {}, st.webhook.url), copyBtn(st.webhook.url)),
-    st.webhook.on ? null : h('p', { class: 'small muted' }, 'To turn it on: with a Full access key and Raven running on a public https address (set RAVEN_BASE_URL), connect the key again in step 1 and Raven creates the webhook itself. Otherwise add a webhook in Resend for the address above, then paste its signing secret under "I already created the delivery webhook" in step 1 and connect again.'));
+    st.webhook.on ? null : h('p', { class: 'small muted' }, 'To turn it on: with a Full access key and Raven running on a public https address (set RAVEN_DOMAIN or RAVEN_BASE_URL), connect the key again in step 1 and Raven creates the webhook itself. Otherwise add a webhook in Resend for the address above, then paste its signing secret under "I already created the delivery webhook" in step 1 and connect again.'));
 
   const testStep = stepCard(4, false, 'Send a test',
     h('p', { class: 'small muted' }, 'Open an email, then use Send test to send it to one of your test recipients.'),

@@ -14,10 +14,15 @@ function loadSecret(): string {
   return readFileSync(file, 'utf8').trim();
 }
 
+/** Public base URL, no trailing slash: RAVEN_BASE_URL, else https on RAVEN_DOMAIN (the bundled Caddy), else localhost. */
+export function baseUrlFrom(e: Record<string, string | undefined>): string {
+  return (e.RAVEN_BASE_URL || (e.RAVEN_DOMAIN ? `https://${e.RAVEN_DOMAIN}` : `http://localhost:${e.PORT || 8787}`)).replace(/\/$/, '');
+}
+
 export const config = {
   port: Number(env.PORT || 8787),
-  // Public base URL, used in unsubscribe links and file links. No trailing slash.
-  baseUrl: (env.RAVEN_BASE_URL || `http://localhost:${env.PORT || 8787}`).replace(/\/$/, ''),
+  // Used in unsubscribe links, file links and webhook addresses.
+  baseUrl: baseUrlFrom(env),
   dataDir,
   dbPath: env.RAVEN_DB_PATH || join(dataDir, 'raven.db'),
   filesDir: join(dataDir, 'files'),
