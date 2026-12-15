@@ -192,6 +192,11 @@ CREATE TABLE IF NOT EXISTS api_keys (
   created_at TEXT NOT NULL,
   last_used_at TEXT
 );
+-- Server-wide settings changed in the dashboard (key -> JSON value).
+CREATE TABLE IF NOT EXISTS settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY,
   actor TEXT NOT NULL,

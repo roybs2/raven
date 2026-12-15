@@ -258,6 +258,30 @@ test('capacity: 5 a day on a new mailbox, +2 for every earlier day it sent cold 
   assert.equal(core.scheduleDue(later(1441)), 1);
 });
 
+test('the first-day cold limit is a setting: the ramp starts from it, and only a person can change it', async () => {
+  const w = await world();
+  const day = 86_400_000;
+  assert.deepEqual(await run('get_settings', {}), { cold_start: 5 });
+  const agent = { name: 'agent', projectId: null, canSend: true, person: false };
+  await assert.rejects(run('save_settings', { cold_start: 20 }, agent), /only a person/);
+  await assert.rejects(run('save_settings', { cold_start: 0 }), /invalid input/);
+  assert.deepEqual(await run('save_settings', { cold_start: 20 }), { cold_start: 20 });
+  try {
+    assert.equal(core.coldCap(w.mb), 20);
+    for (const [days, cap] of [[1, 22], [5, 30], [20, 30]] as const) {
+      q.run(`DELETE FROM messages WHERE mailbox_id = ?`, w.mb);
+      for (let i = 1; i <= days; i++) fakeSend(w.mb, i * day + 5000);
+      assert.equal(core.coldCap(w.mb, Date.now()), cap, `${days} earlier days`);
+    }
+    // A start above 30 is its own ceiling.
+    await run('save_settings', { cold_start: 50 });
+    assert.equal(core.coldCap(w.mb), 50);
+    assert.equal((await run('list_mailboxes', { project: w.slug })).find((m: any) => m.id === w.mb).cold_limit.cap, 50);
+  } finally {
+    await run('save_settings', { cold_start: 5 });
+  }
+});
+
 test('a cold thread: later emails reply to the last one under the first subject, in plain format', async () => {
   const w = await world();
   const c = await start(w, ['dana@p.example']);

@@ -768,7 +768,8 @@ People who opted out, bounced or complained are **blocked**: never imported agai
 By default it sends only on weekdays from 09:00 to 16:30 in the prospect's own time zone (`vars.timezone`, UTC if they have none). Later emails go out as replies in the same thread, under the first email's subject.
 Raven refuses to activate it until the mailbox works and has IMAP, the sequence has an email, and the company has a footer; `get_campaign` lists what is missing under `cold_problems`. Activating is a decision for the person, not an agent.
 
-**5. A slow start.** Each cold mailbox may send at most **5 cold emails in any 24 hours on its first day, 2 more for every earlier day it sent cold email, and never more than 30**. Sends are spaced a few minutes apart (4 to 11) and one at a time.
+**5. A slow start.** Each cold mailbox may send at most **5 cold emails in any 24 hours on its first day, 2 more for every earlier day it sent cold email, and never more than 30**.
+The first-day number (5) is a setting: change it in the dashboard under **Settings**, **Cold email** (`save_settings` with `cold_start`, dashboard only). The ramp of 2 a day stays; the ceiling is 30, or the first-day number if that is higher. Sends are spaced a few minutes apart (4 to 11) and one at a time.
 `list_mailboxes` shows `cold_limit` (sent in 24 h, and the cap). `RAVEN_DAILY_CAP` does **not** count cold email, but a company's own **Daily limit** does.
 
 **6. Stop on reply.** Raven reads the mailbox over IMAP. When a prospect replies, their cold sequences stop and any cold email still waiting is cancelled. An automatic out-of-office note is not a reply: the next email waits five more days.
@@ -880,6 +881,8 @@ They are the ones that handle mailbox passwords.
 | | `stats` | Overview and `send_limits` |
 | Replies | `list_replies` | Replies and out-of-office notes read from the mailboxes, with `new_count` |
 | | `mark_reply` | Mark a reply new, interested, not interested or blocked (blocked also unsubscribes) |
+| Settings | `get_settings` | Server-wide settings: `cold_start`, the first-day cold limit per mailbox |
+| | `save_settings` (dashboard) | Change them |
 | API keys | `create_api_key` (all, send) | Create a key; shown once |
 | | `list_api_keys` (all) | List keys (never the secrets) |
 | | `revoke_api_key` (all, send) | Revoke a key |

@@ -1077,7 +1077,8 @@ function emailView(p, st, mbs, warnings, draw, reload) {
 
 // ---------- settings ----------
 async function settings() {
-  const keys = await api('list_api_keys');
+  const [keys, cfg] = await Promise.all([api('list_api_keys'), api('get_settings')]);
+  const coldStart = h('input', { type: 'number', min: 1, max: 500, value: cfg.cold_start, style: 'max-width:120px' });
   const keyName = h('input', { placeholder: 'key name, e.g. acme-app' });
   const keyProject = h('select', {}, h('option', { value: '' }, 'All companies'), state.projects.map((x) => h('option', { value: x.slug }, x.name)));
   const keySend = h('input', { type: 'checkbox' });
@@ -1098,7 +1099,15 @@ async function settings() {
       }) }, 'Create key')), keyOut,
       h('div', { class: 'scroll' }, h('table', { style: 'margin-top:12px' }, h('tr', {}, ['Name', 'Prefix', 'Company', 'Can send', 'Last used', ''].map((x) => h('th', {}, x))),
         keys.map((k) => h('tr', {}, h('td', {}, k.name), h('td', {}, h('code', {}, k.prefix)), h('td', {}, k.project || 'all'), h('td', {}, k.can_send ? 'yes' : 'no'), h('td', { class: 'small muted' }, when(k.last_used_at)),
-          h('td', {}, h('button', { class: 'small danger', onclick: confirmDo(`Revoke ${k.name}?`, async () => { await api('revoke_api_key', { key_id: k.id }); route(); }) }, 'Revoke'))))))));
+          h('td', {}, h('button', { class: 'small danger', onclick: confirmDo(`Revoke ${k.name}?`, async () => { await api('revoke_api_key', { key_id: k.id }); route(); }) }, 'Revoke'))))))),
+    h('div', { class: 'card' }, h('h2', { style: 'margin-top:0' }, 'Cold email'),
+      h('p', { class: 'small muted' }, 'How many cold emails a new cold mailbox may send in its first 24 hours. After that it may send 2 more for every earlier day it sent cold email, up to 30 a day (or this number, if it is higher). Starting high can send a new mailbox to spam. Check your mailbox provider\'s limits too.'),
+      h('div', { class: 'row' }, h('label', { class: 'row small' }, 'First-day limit per mailbox', coldStart), h('button', { class: 'primary', onclick: act(async () => {
+        const n = Number(coldStart.value);
+        if (!Number.isInteger(n) || n < 1 || n > 500) throw new Error('Give a whole number from 1 to 500.');
+        await api('save_settings', { cold_start: n });
+        toast('Saved');
+      }) }, 'Save'))));
 }
 
 // ---------- router ----------
