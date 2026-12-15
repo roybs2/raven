@@ -219,6 +219,8 @@ const ops: Op[] = [
   },
   { name: 'mark_reply', description: 'Mark a reply interested, not_interested or new. "blocked" also unsubscribes the person.', input: z.object({ reply_id: id('Reply'), status: z.enum(['new', 'interested', 'not_interested', 'blocked']) }), run: mailboxes.markReply },
 
+  { name: 'get_settings', readOnly: true, description: 'Server-wide settings. cold_start: how many cold emails a new cold mailbox may send in its first 24 hours (the ramp then adds 2 for every earlier day it sent cold email, up to 30 or cold_start if higher).', input: z.object({}), run: () => core.getSettings() },
+  { name: 'save_settings', personOnly: true, description: 'Dashboard only. Change server-wide settings. cold_start: first-day cold email limit per mailbox (default 5).', input: z.object({ cold_start: z.number().int().min(1).max(500).optional().describe('Cold emails a new cold mailbox may send on its first day (default 5). The ramp adds 2 a day from there') }), run: core.saveSettings },
   { name: 'create_api_key', description: 'Create an API key for an app or agent. project limits it to one project. can_send lets it start campaigns.', input: z.object({ name: z.string(), project: z.string().optional(), can_send: z.boolean().optional() }), run: core.createApiKey },
   { name: 'list_api_keys', readOnly: true, description: 'List API keys (not the secrets).', input: z.object({}), run: (a) => core.listApiKeys(a) },
   { name: 'revoke_api_key', description: 'Revoke an API key.', input: z.object({ key_id: id('Key') }), run: core.revokeApiKey },

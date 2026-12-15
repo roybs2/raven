@@ -107,7 +107,7 @@ test('editing: the saved password is kept, but a changed host or username needs 
 test('keys, REST and MCP cannot run person-only operations; people can', async () => {
   await run('save_project', { slug: 'gamma', name: 'Gamma', from_email: 'hello@gamma.example' });
   const personOnly = describeOps().filter((o) => o.person_only).map((o) => o.name).sort();
-  assert.deepEqual(personOnly, ['connect_mailbox', 'remove_mailbox', 'set_default_connection', 'test_mailbox']);
+  assert.deepEqual(personOnly, ['connect_mailbox', 'remove_mailbox', 'save_settings', 'set_default_connection', 'test_mailbox']);
   for (const op of personOnly) {
     await assert.rejects(run(op, { project: 'gamma', mailbox_id: 1, ...input() }, KEY), /only a person/);
   }

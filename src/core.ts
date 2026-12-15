@@ -942,10 +942,32 @@ const contactTags = (c: Row) => json<string[]>(c.tags, []);
 const threadSubject = (first: string) => (/^re:/i.test(first.trim()) ? first : `Re: ${first}`);
 
 /** Cold sends allowed in any 24 hours: 5 on a new mailbox, 2 more for every earlier day it sent cold email, never above 30. */
+/** Server-wide settings, changed by a person in the dashboard. */
+export const SETTING_DEFAULTS = { cold_start: 5 };
+export type ServerSettings = typeof SETTING_DEFAULTS;
+
+export function getSettings(): ServerSettings {
+  const out: Record<string, unknown> = { ...SETTING_DEFAULTS };
+  for (const r of q.all('SELECT key, value FROM settings')) if (r.key in SETTING_DEFAULTS) out[r.key] = json(r.value, out[r.key]);
+  return out as ServerSettings;
+}
+
+export function saveSettings(actor: Actor, input: Partial<ServerSettings>) {
+  if (actor.projectId !== null || !actor.person) fail('only a person in the dashboard can change settings', 403);
+  for (const [k, v] of Object.entries(input)) {
+    if (v === undefined || !(k in SETTING_DEFAULTS)) continue;
+    q.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value', k, JSON.stringify(v));
+  }
+  audit(actor, 'save_settings', input);
+  return getSettings();
+}
+
+/** The cold ramp: cold_start on the first day, 2 more for every earlier day the mailbox sent cold email, at most 30 (or cold_start, if higher). */
 export function coldCap(mailboxId: number, atMs = Date.now()): number {
   const today = new Date(atMs).toISOString().slice(0, 10);
   const days = q.get(`SELECT COUNT(DISTINCT substr(sent_at, 1, 10)) AS n FROM messages WHERE mailbox_id = ? AND channel = 'cold' AND is_test = 0 AND sent_at IS NOT NULL AND substr(sent_at, 1, 10) < ?`, mailboxId, today)!.n;
-  return Math.min(30, 5 + 2 * Number(days));
+  const start = getSettings().cold_start;
+  return Math.min(Math.max(30, start), start + 2 * Number(days));
 }
 
 /**
