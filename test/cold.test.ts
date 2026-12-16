@@ -350,6 +350,10 @@ test('a cold sequence can continue a thread that began outside Raven', async () 
   const second = sent.find((m) => m.to === 'old@p.example')!;
   assert.equal(second.inReplyTo, old.rfcMessageId);
   assert.equal(second.subject, 'Re: Quick question old');
+  // The preview shows the same subjects.
+  const pv = await run('preview_campaign', { campaign_id: c.id, contact_email: 'old@p.example' });
+  assert.equal(pv.steps[0].subject, 'Re: Quick question old');
+  assert.equal(pv.steps[1].subject, 'Re: Quick question old');
 });
 
 test('a reply stops the contact\'s cold sequences, is stored once and can be listed and marked', async () => {
