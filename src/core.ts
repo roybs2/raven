@@ -642,6 +642,7 @@ export function previewCampaign(actor: Actor, input: { campaign_id: number; cont
     const threaded = cold && firstSubject !== null;
     const r = renderFor(email, project, null, contactVars(sample), { simple: cold, skipSubject: threaded, utm });
     if (threaded) r.subject = threadSubject(firstSubject!);
+    else if (cold && outsideThreadOf(sample)) r.subject = threadSubject(r.subject);
     firstSubject ??= r.subject;
     for (const t of d.add_tags) tags.add(t);
     out.push({ position: step.position, delay_minutes: step.delay_minutes, action: 'send', email_id: email.id, email_name: email.name, variant: d.variant === null ? 'default' : d.variant + 1, subject: r.subject, utm, missing_vars: r.missing, would_hold: r.missing.length > 0, window, adds_tags: d.add_tags });
