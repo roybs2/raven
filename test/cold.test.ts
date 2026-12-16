@@ -326,6 +326,32 @@ test('a cold thread: later emails reply to the last one under the first subject,
   assert.equal(pv.steps[1].would_hold, false);
 });
 
+test('a cold sequence can continue a thread that began outside Raven', async () => {
+  const w = await world();
+  await run('import_prospects', { project: w.slug, source: 'old thread', rows: [
+    { email: 'old@p.example', name: 'old', vars: { thread_message_id: ' <first.123@elsewhere.example> ' } },
+    { email: 'bad@p.example', name: 'bad', vars: { thread_message_id: 'not-an-id' } },
+  ] });
+  const c = await coldCampaign(w);
+  await run('enroll', { campaign_id: c.id, emails: ['old@p.example', 'bad@p.example'] });
+  await run('activate_campaign', { campaign_id: c.id });
+  sent.length = 0;
+  for (let i = 0; i < 2; i++) { core.scheduleDue(later(30 * i)); await core.sendQueued(); }
+  const old = sent.find((m) => m.to === 'old@p.example')!;
+  assert.equal(old.inReplyTo, '<first.123@elsewhere.example>');
+  assert.equal(old.subject, 'Re: Quick question old');
+  const bad = sent.find((m) => m.to === 'bad@p.example')!;
+  assert.equal(bad.inReplyTo, null); // a value that is not a Message-ID is ignored
+  assert.equal(bad.subject, 'Quick question bad');
+  // Later emails reply to Raven's own last email, as usual.
+  sent.length = 0;
+  core.scheduleDue(later(1500)); await core.sendQueued();
+  core.scheduleDue(later(1560)); await core.sendQueued();
+  const second = sent.find((m) => m.to === 'old@p.example')!;
+  assert.equal(second.inReplyTo, old.rfcMessageId);
+  assert.equal(second.subject, 'Re: Quick question old');
+});
+
 test('a reply stops the contact\'s cold sequences, is stored once and can be listed and marked', async () => {
   isolatePolling();
   const w = await world();

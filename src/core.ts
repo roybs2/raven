@@ -940,6 +940,13 @@ function decideStep(step: Row, tags: string[], vars: Record<string, unknown>): D
 const contactTags = (c: Row) => json<string[]>(c.tags, []);
 
 const threadSubject = (first: string) => (/^re:/i.test(first.trim()) ? first : `Re: ${first}`);
+const MESSAGE_ID = /^<[^<>\s@]+@[^<>\s@]+>$/;
+/** The Message-ID of an email sent outside Raven that this contact's cold sequence continues, or null. */
+function outsideThreadOf(contact: Row): string | null {
+  const v = json<Record<string, unknown>>(contact.vars, {}).thread_message_id;
+  const id = typeof v === 'string' ? v.trim() : '';
+  return MESSAGE_ID.test(id) ? id : null;
+}
 
 /** Cold sends allowed in any 24 hours: 5 on a new mailbox, 2 more for every earlier day it sent cold email, never above 30. */
 /** Server-wide settings, changed by a person in the dashboard. */
@@ -1085,10 +1092,13 @@ export function scheduleDue(at = now()): number {
         const utm = utmParams(trackingOf({ tracking: en.tracking }), { id: en.campaign_id, name: en.campaign_name }, idx + 1, decision.variant === null ? null : decision.variant + 1);
         const r = renderFor(email, project, contact, {}, { simple: cold, skipSubject: earlier.length > 0, utm });
         if (earlier.length) r.subject = threadSubject(earlier[0]!.subject);
+        // A cold sequence can pick up a thread that began outside Raven: the contact's thread_message_id.
+        const outside = cold && !earlier.length ? outsideThreadOf(contact) : null;
+        if (outside) r.subject = threadSubject(r.subject);
         const base = {
           project, contactId: contact.id, emailId: email.id, campaignId: en.campaign_id, enrollmentId: en.id, sender: senderFor(project, en.sender), to: contact.email,
           subject: r.subject, html: r.html, text: r.text, attachmentIds: r.attachmentIds, tracking: trackingOf({ tracking: en.tracking }),
-          channel: cold ? 'cold' as const : 'normal' as const, inReplyTo: earlier.length ? earlier.at(-1)!.rfc_message_id as string | null : null,
+          channel: cold ? 'cold' as const : 'normal' as const, inReplyTo: earlier.length ? earlier.at(-1)!.rfc_message_id as string | null : outside,
         };
         if (r.missing.length) {
           const note = `missing: ${r.missing.join(', ')}`;
