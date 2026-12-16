@@ -811,6 +811,7 @@ There is no spreadsheet to keep: the agent does it all with operations.
 
 - **Nothing goes out half empty.** If a person has no `email_1`, their email is `held`. Save the text (`save_contact`) and it goes out.
 - **Change a text later** with `save_contact` or by importing the person again: `vars` are merged, and emails not yet prepared use the new text.
+- **Carry on a thread that began elsewhere.** If you already wrote to someone outside Raven, put that email's Message-ID in their `vars` as `thread_message_id` (for example `"<abc.123@example.com>"`). The sequence's first email then goes out as a reply to it (`In-Reply-To` and `References` set, `Re:` added to the subject), and later emails follow as usual. A value that is not a Message-ID is ignored. Raven only spots replies to its own emails, so check the old thread for answers before you enroll anyone.
 - **Raven adds** the footer and the unsubscribe link, so leave them out of the text. Pacing, time zones and stopping on reply work as in any cold sequence.
 - **Enrolling is the moment of approval once a campaign is active.** Activating needs send rights, but any key for the company can `enroll` into a campaign that is already active, and those emails are then sent.
   An agent should show a person the texts first, and enroll after they agree.
