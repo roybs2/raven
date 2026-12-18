@@ -186,8 +186,8 @@ const ops: Op[] = [
   { name: 'delete_trigger', description: 'Delete a trigger.', input: z.object({ trigger_id: id('Trigger') }), run: core.deleteTrigger },
 
   {
-    name: 'list_messages', readOnly: true, description: 'The send log. status: queued, held (missing vars), sent, delivered, opened, clicked, bounced, complained, failed, cancelled.',
-    input: z.object({ project, campaign_id: z.number().int().optional(), status: z.string().optional(), email: z.string().optional(), limit: z.number().int().max(500).optional(), offset: z.number().int().optional() }),
+    name: 'list_messages', readOnly: true, description: 'The send log. status: queued, held (missing vars), sent, delivered, opened, clicked, bounced, complained, failed, cancelled. A message has one status, its latest; to find everyone who opened or clicked use engaged.',
+    input: z.object({ project, campaign_id: z.number().int().optional(), status: z.string().optional(), engaged: z.enum(['opened', 'clicked']).optional().describe('opened: every message that was opened, including those clicked since. clicked: every message with a click'), email: z.string().optional(), limit: z.number().int().max(500).optional(), offset: z.number().int().optional() }),
     run: core.listMessages,
   },
   { name: 'get_message', readOnly: true, description: 'One sent (or held) message, with its full rendered HTML and text.', input: z.object({ message_id: id('Message') }), run: core.getMessage },

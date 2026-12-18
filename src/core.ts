@@ -850,12 +850,14 @@ function insertMessage(m: { project: Row; contactId: number | null; emailId: num
     JSON.stringify(m.attachmentIds), m.status ?? 'queued', m.error ?? null, now(), now(), mailboxId, rfcId, m.inReplyTo ?? null, JSON.stringify({ opens: tr.opens, clicks: tr.clicks }), m.channel ?? 'normal').id;
 }
 
-export function listMessages(actor: Actor, input: { project: string; campaign_id?: number; status?: string; email?: string; limit?: number; offset?: number }) {
+export function listMessages(actor: Actor, input: { project: string; campaign_id?: number; status?: string; engaged?: 'opened' | 'clicked'; email?: string; limit?: number; offset?: number }) {
   const p = resolveProject(actor, input.project);
   const where = ['m.project_id = ?'];
   const params: unknown[] = [p.id];
   if (input.campaign_id) { where.push('m.campaign_id = ?'); params.push(input.campaign_id); }
   if (input.status) { where.push('m.status = ?'); params.push(input.status); }
+  // By time, not status: a clicked email was opened too, and one that bounced or drew a complaint later keeps its opens.
+  if (input.engaged) where.push(input.engaged === 'clicked' ? 'm.clicked_at IS NOT NULL' : 'm.opened_at IS NOT NULL');
   if (input.email) { where.push('m.to_email = ?'); params.push(normEmail(input.email)); }
   const total = q.get(`SELECT COUNT(*) AS n FROM messages m WHERE ${where.join(' AND ')}`, ...params)!.n;
   const rows = q.all(`SELECT m.id, m.to_email, m.from_addr, m.subject, m.status, m.error, m.is_test, m.channel, m.mailbox_id, m.campaign_id, c.name AS campaign, m.created_at, m.sent_at, m.delivered_at, m.opened_at, m.clicked_at, m.replied_at

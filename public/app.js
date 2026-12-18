@@ -67,7 +67,7 @@ async function overview() {
   if (!state.project) return welcome();
   const [s, campaigns] = await Promise.all([api('stats', { project: state.project, days: 30 }), api('list_campaigns', { project: state.project })]);
   const m = s.messages || {};
-  const tile = (n, l) => h('div', { class: 'tile' }, h('div', { class: 'n' }, n ?? 0), h('div', { class: 'l' }, l));
+  const tile = (n, l, href) => h(href ? 'a' : 'div', { class: 'tile', href }, h('div', { class: 'n' }, n ?? 0), h('div', { class: 'l' }, l));
   const rate = (a, b) => (b ? `${Math.round((100 * (a || 0)) / b)}%` : '–');
   const all = await Promise.all(state.projects.map((p) => api('stats', { project: p.slug, days: 30 }).then((st) => ({ p, st }))));
   const switchTo = (slug) => () => { state.project = slug; localStorage.setItem('raven.project', slug); route(); };
@@ -84,7 +84,7 @@ async function overview() {
         h('td', { class: 'num' }, st.messages.held ? h('span', { class: 'warn' }, st.messages.held) : 0)))),
     h('h1', {}, s.project === state.project ? (state.projects.find((p) => p.slug === state.project)?.name || '') : '', h('span', { class: 'muted small' }, 'last 30 days')),
     h('div', { class: 'tiles' },
-      tile(s.contacts.subscribed, 'subscribed contacts'), tile(m.sent, 'emails sent'), tile(rate(m.opened, m.sent), 'opened'), tile(rate(m.clicked, m.sent), 'clicked'),
+      tile(s.contacts.subscribed, 'subscribed contacts'), tile(m.sent, 'emails sent'), tile(rate(m.opened, m.sent), 'opened', '#/log?status=opened'), tile(rate(m.clicked, m.sent), 'clicked', '#/log?status=clicked'),
       tile(m.bounced, 'bounced'), tile(m.held, 'held (missing vars)'), tile(m.queued, 'queued'), tile(s.contacts.unsubscribed, 'unsubscribed')),
     h('h2', {}, 'Campaigns'),
     campaignTable(campaigns),
@@ -508,13 +508,14 @@ async function campaignPage(id) {
     messageTable((await api('list_messages', { project: state.project, campaign_id: c.id, limit: 50 })).messages));
 }
 
-function messageTable(list) {
-  if (!list.length) return h('p', { class: 'muted' }, 'Nothing sent yet.');
-  return h('table', {}, h('tr', {}, ['To', 'Subject', 'Status', 'When', ''].map((x) => h('th', {}, x))),
+function messageTable(list, empty = 'Nothing sent yet.') {
+  if (!list.length) return h('p', { class: 'muted' }, empty);
+  return h('table', {}, h('tr', {}, ['To', 'Subject', 'Status', 'Sent', 'Opened', 'Clicked', ''].map((x) => h('th', {}, x))),
     list.map((m) => h('tr', {},
       h('td', {}, m.to_email, m.is_test ? h('span', { class: 'pill', style: 'margin-left:6px' }, 'test') : null),
       h('td', {}, m.subject, m.error ? h('div', { class: `small ${m.status === 'held' ? 'warn' : 'bad'}` }, m.error) : null),
       h('td', {}, pill(m.status)), h('td', { class: 'small muted' }, when(m.sent_at || m.created_at)),
+      h('td', { class: 'small' }, m.opened_at ? when(m.opened_at) : '–'), h('td', { class: 'small' }, m.clicked_at ? when(m.clicked_at) : '–'),
       h('td', {}, h('button', { class: 'small', onclick: act(() => showMessage(m.id)) }, 'View'),
         m.status === 'failed' && h('button', { class: 'small', onclick: act(async () => { await api('retry_message', { message_id: m.id }); toast('Queued again'); route(); }) }, 'Retry')))));
 }
@@ -576,10 +577,12 @@ async function triggersPage() {
 
 async function logPage(params) {
   const status = params.get('status') || '';
-  const { total, messages } = await api('list_messages', { project: state.project, status: status || undefined, limit: 200 });
+  const engaged = status === 'opened' || status === 'clicked';
+  const { total, messages } = await api('list_messages', { project: state.project, [engaged ? 'engaged' : 'status']: status || undefined, limit: 200 });
   const sel = h('select', { onchange: (e) => go(`/log${e.target.value ? `?status=${e.target.value}` : ''}`) },
     ['', 'queued', 'held', 'sent', 'delivered', 'opened', 'clicked', 'bounced', 'complained', 'failed', 'cancelled'].map((s) => h('option', { value: s, selected: s === status }, s || 'All')));
-  return h('div', {}, h('h1', {}, 'Send log', h('span', { class: 'muted small' }, `${total}`), h('span', { class: 'grow' }), sel), messageTable(messages));
+  return h('div', {}, h('h1', {}, 'Send log', h('span', { class: 'muted small' }, `${total}`), h('span', { class: 'grow' }), sel),
+    messageTable(messages, engaged ? `No ${status} emails yet. Resend only reports them when tracking is on for the sending domain: see Companies, Sending domains.` : status ? `No ${status} emails.` : undefined));
 }
 
 
@@ -1036,6 +1039,7 @@ function emailView(p, st, mbs, warnings, draw, reload) {
     h('div', { style: 'margin-top:10px' }, h('button', { onclick: () => showForm() }, '+ Connect SMTP')),
     viaSmtp && hasKey ? h('div', { style: 'margin-top:8px' }, h('button', { class: 'small', onclick: act(async () => { await api('set_default_connection', { project: p.slug, mailbox_id: null }); toast('Resend is the default again'); await reload(); }) }, 'Use Resend as the default')) : null);
 
+  const onOff = (v) => h('b', { class: v ? '' : 'warn' }, v ? 'on' : 'off');
   const domainCards = (st.domains || []).map((d) => {
     const ok = d.status === 'verified';
     const canSend = d.ready && !ok;
@@ -1043,6 +1047,8 @@ function emailView(p, st, mbs, warnings, draw, reload) {
       h('div', { class: 'row' }, h('b', {}, d.domain), pill(d.status), h('span', { class: 'small muted grow' }, `for ${d.senders.join(', ')}`),
         d.status === 'not_added' ? h('button', { class: 'primary small', onclick: run('add_domain', { domain: d.domain }) }, 'Add domain') : null,
         hasKey && d.status !== 'not_added' && !ok ? h('button', { class: 'small', onclick: run('verify_domain', { domain: d.domain }) }, 'Check DNS now') : null),
+      d.open_tracking === undefined && d.click_tracking === undefined ? null : h('p', { class: 'small' }, 'Opens: ', onOff(d.open_tracking), ' · Clicks: ', onOff(d.click_tracking),
+        d.open_tracking && d.click_tracking ? null : h('span', { class: 'muted' }, ' Turn tracking on for this domain in Resend to see who opens and clicks.')),
       d.records.length ? h('div', {},
         h('p', { class: 'small muted' }, ok ? 'DNS records (all in place):' : canSend ? 'This domain can send. The record below that is not verified is optional; add it to finish the setup.' : 'Add these records at the company that hosts your DNS (where you bought the domain). It can take minutes to hours to be seen.'),
         h('div', { class: 'scroll' }, h('table', { class: 'dns' }, h('tr', {}, ['Type', 'Name', 'Value', 'Priority', 'Status'].map((x) => h('th', {}, x))),

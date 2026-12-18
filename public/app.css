@@ -26,6 +26,7 @@ h2 { font-size: 15px; margin: 22px 0 10px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 16px; }
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; margin-bottom: 16px; }
 .tile { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; }
+a.tile { color: inherit; text-decoration: none; }
 .tile .n { font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .tile .l { color: var(--muted); font-size: 12px; }
 table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
