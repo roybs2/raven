@@ -648,6 +648,8 @@ PDFs and plain images open in the browser; every other type downloads. `list_fil
 {"project":"acme","days":7}
 // list_messages: queued, held, sent, delivered, opened, clicked, bounced, complained, failed, cancelled
 {"project":"acme","status":"failed"}
+// list_messages: everyone who opened ("opened" includes those who clicked) or clicked
+{"project":"acme","engaged":"opened"}
 ```
 `get_message` shows the rendered email, `retry_message` queues a failed one again (needs send rights). `get_campaign` and `list_campaigns` include per-campaign counts.
 On Resend, opens and clicks also need open and click tracking turned on for the sending domain in Resend. Over SMTP they come from Raven's own tracking; see [Stats over SMTP](#stats-over-smtp-and-how-far-to-trust-them).
@@ -877,7 +879,7 @@ They are the ones that handle mailbox passwords.
 | | `archive_campaign` | Stop for good, end enrollments, disable its triggers |
 | | `enroll`, `unenroll` | Add or remove contacts from a sequence (a cold sequence takes imported prospects only) |
 | Triggers | `create_trigger`, `list_triggers`, `set_trigger_enabled`, `delete_trigger` | `event -> enroll / unenroll / tag / untag` |
-| Messages and stats | `list_messages`, `get_message` | The send log |
+| Messages and stats | `list_messages`, `get_message` | The send log, with when each email was opened and clicked. `engaged: "opened"` or `"clicked"` finds everyone who did |
 | | `retry_message` (send) | Queue a failed message again |
 | | `stats` | Overview and `send_limits` |
 | Replies | `list_replies` | Replies and out-of-office notes read from the mailboxes, with `new_count` |

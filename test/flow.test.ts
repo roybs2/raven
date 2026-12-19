@@ -369,3 +369,21 @@ test('senders: a project has more than one from address and each campaign picks 
   await run('update_campaign', { campaign_id: cold.id, sender: null });
   assert.equal((await run('save_project', { slug: 'initech', senders: [] })).senders.length, 0);
 });
+
+test('list_messages engaged: opened includes emails clicked or complained about since, clicked only those with a click', async () => {
+  await run('save_project', { slug: 'engage', name: 'Engage', from_email: 'hi@engage.example' });
+  const pid = q.get(`SELECT id FROM projects WHERE slug = 'engage'`)!.id;
+  const at = '2026-01-01T00:00:00.000Z';
+  const add = (to: string, status: string, opened: string | null, clicked: string | null) =>
+    q.run(`INSERT INTO messages (project_id, to_email, subject, html, text, status, created_at, sent_at, opened_at, clicked_at) VALUES (?, ?, 's', '', '', ?, ?, ?, ?, ?)`, pid, to, status, at, at, opened, clicked);
+  add('none@example.com', 'delivered', null, null);
+  add('open@example.com', 'opened', at, null);
+  add('click@example.com', 'clicked', at, at);
+  add('complained@example.com', 'complained', at, null);
+  const who = async (input: any) => { const r = await run('list_messages', { project: 'engage', ...input }); assert.equal(r.total, r.messages.length); return r.messages.map((m: any) => m.to_email.split('@')[0]).sort(); };
+  assert.deepEqual(await who({ engaged: 'opened' }), ['click', 'complained', 'open']);
+  assert.deepEqual(await who({ engaged: 'clicked' }), ['click']);
+  assert.deepEqual(await who({ status: 'opened' }), ['open']);
+  assert.equal((await who({})).length, 4);
+  await assert.rejects(run('list_messages', { project: 'engage', engaged: 'nope' }));
+});
